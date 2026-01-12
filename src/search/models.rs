@@ -13,6 +13,7 @@ pub enum EntityType {
     Vehicle,
     Pass,
     GuestPass,
+    Setting,
 }
 
 impl EntityType {
@@ -23,6 +24,7 @@ impl EntityType {
             EntityType::Vehicle => "car",
             EntityType::Pass => "ticket",
             EntityType::GuestPass => "clock",
+            EntityType::Setting => "settings",
         }
     }
 
@@ -33,6 +35,7 @@ impl EntityType {
             EntityType::Vehicle => "vehicle",
             EntityType::Pass => "pass",
             EntityType::GuestPass => "guest_pass",
+            EntityType::Setting => "setting",
         }
     }
 }

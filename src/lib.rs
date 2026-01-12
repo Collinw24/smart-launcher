@@ -36,6 +36,7 @@ use crm_core::{
 pub mod commands;
 pub mod error;
 pub mod search;
+pub mod settings;
 pub mod signals;
 
 mod handlers;

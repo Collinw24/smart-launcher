@@ -137,6 +137,10 @@ pub async fn search(
     // Search all entities in parallel
     let mut results = search_all(&pool, params.property_id, query, params.limit).await;
 
+    // Also search settings (these are static, no DB needed)
+    let settings_results = crate::settings::search_settings(query, params.limit as usize);
+    results.extend(settings_results);
+
     // Apply smart ranking if we have user info
     let personalized = if let Some(user_id) = params.user_id {
         let user_signals = load_user_signals(&pool, user_id, params.property_id)
