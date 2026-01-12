@@ -1,0 +1,422 @@
+//! HTTP handlers for the launcher API.
+
+use axum::{
+    extract::{Query, State},
+    http::StatusCode,
+    response::IntoResponse,
+    Json,
+};
+use serde::{Deserialize, Serialize};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+use crate::{
+    commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
+    error::LauncherError,
+    search::{
+        apply_ranking, search_all, EntityType, PropertySignals, RankingWeights, SearchResult,
+        UserRole, UserSignals,
+    },
+    signals::{load_property_signals, load_user_signals, record_access, record_selection},
+};
+
+// =============================================================================
+// Request/Response Types
+// =============================================================================
+
+#[derive(Debug, Deserialize)]
+pub struct SearchParams {
+    pub q: String,
+    pub property_id: Uuid,
+    #[serde(default)]
+    pub user_id: Option<Uuid>,
+    #[serde(default)]
+    pub user_role: Option<String>,
+    #[serde(default = "default_limit")]
+    pub limit: i32,
+}
+
+fn default_limit() -> i32 {
+    10
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchResponse {
+    pub results: Vec<SearchResult>,
+    pub commands: Vec<LauncherCommand>,
+    pub meta: SearchMeta,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SearchMeta {
+    pub query: String,
+    pub duration_ms: u64,
+    pub total: usize,
+    pub personalized: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SuggestionsParams {
+    pub property_id: Uuid,
+    #[serde(default)]
+    pub user_id: Option<Uuid>,
+    #[serde(default)]
+    pub user_role: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct SuggestionsResponse {
+    pub recent: Vec<SearchResult>,
+    pub suggested: Vec<SearchResult>,
+    pub quick_actions: Vec<LauncherCommand>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SelectRequest {
+    pub query: String,
+    pub selected_id: Uuid,
+    pub selected_type: String,
+    pub property_id: Uuid,
+    pub user_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AccessRequest {
+    pub entity_type: String,
+    pub entity_id: Uuid,
+    pub access_type: String,
+    pub property_id: Uuid,
+    pub user_id: Uuid,
+}
+
+// =============================================================================
+// Handlers
+// =============================================================================
+
+/// Search across all entity types.
+pub async fn search(
+    State(pool): State<PgPool>,
+    Query(params): Query<SearchParams>,
+) -> Result<impl IntoResponse, LauncherError> {
+    let start = std::time::Instant::now();
+    let query = params.q.trim();
+
+    // Validate query
+    if query.is_empty() {
+        return Err(LauncherError::InvalidQuery("Query cannot be empty".into()));
+    }
+
+    // Check for command mode (starts with ">")
+    if query.starts_with('>') {
+        let command_query = query.trim_start_matches('>').trim();
+        let user_permissions = get_user_permissions(&params.user_role);
+        let all_commands = get_commands(&user_permissions);
+        let filtered = if command_query.is_empty() {
+            all_commands
+        } else {
+            filter_commands(&all_commands, command_query)
+        };
+
+        return Ok(Json(SearchResponse {
+            results: vec![],
+            commands: filtered,
+            meta: SearchMeta {
+                query: query.to_string(),
+                duration_ms: start.elapsed().as_millis() as u64,
+                total: 0,
+                personalized: false,
+            },
+        }));
+    }
+
+    // Search all entities in parallel
+    let mut results = search_all(&pool, params.property_id, query, params.limit).await;
+
+    // Apply smart ranking if we have user info
+    let personalized = if let Some(user_id) = params.user_id {
+        let user_signals = load_user_signals(&pool, user_id, params.property_id)
+            .await
+            .unwrap_or_default();
+        let property_signals = load_property_signals(&pool, params.property_id)
+            .await
+            .unwrap_or_default();
+        let role = params
+            .user_role
+            .as_deref()
+            .map(UserRole::from_str)
+            .unwrap_or(UserRole::PropertyAdmin);
+
+        apply_ranking(
+            &mut results,
+            &user_signals,
+            &property_signals,
+            role,
+            RankingWeights::default(),
+        );
+        true
+    } else {
+        // Sort by text match score only
+        results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        false
+    };
+
+    // Limit results
+    results.truncate(params.limit as usize);
+
+    // Get matching commands
+    let user_permissions = get_user_permissions(&params.user_role);
+    let commands = filter_commands(&get_commands(&user_permissions), query);
+
+    let total = results.len();
+
+    Ok(Json(SearchResponse {
+        results,
+        commands,
+        meta: SearchMeta {
+            query: query.to_string(),
+            duration_ms: start.elapsed().as_millis() as u64,
+            total,
+            personalized,
+        },
+    }))
+}
+
+/// Get zero-state suggestions (recent items, suggested items).
+pub async fn suggestions(
+    State(pool): State<PgPool>,
+    Query(params): Query<SuggestionsParams>,
+) -> Result<impl IntoResponse, LauncherError> {
+    let mut recent = Vec::new();
+    let suggested = Vec::new();
+
+    if let Some(user_id) = params.user_id {
+        // Load recent items from access log
+        let recent_items =
+            crate::signals::get_recent_items(&pool, user_id, params.property_id, 5).await?;
+
+        // Resolve each to a SearchResult
+        for (entity_id, entity_type) in recent_items {
+            if let Some(result) =
+                resolve_entity(&pool, params.property_id, &entity_type, entity_id).await
+            {
+                recent.push(result);
+            }
+        }
+    }
+
+    let user_permissions = get_user_permissions(&params.user_role);
+    let quick_actions = get_quick_actions(&user_permissions);
+
+    Ok(Json(SuggestionsResponse {
+        recent,
+        suggested,
+        quick_actions,
+    }))
+}
+
+/// Record a selection from search results (for learning).
+pub async fn select(
+    State(pool): State<PgPool>,
+    Json(req): Json<SelectRequest>,
+) -> Result<impl IntoResponse, LauncherError> {
+    record_selection(
+        &pool,
+        req.user_id,
+        req.property_id,
+        &req.query,
+        req.selected_id,
+        &req.selected_type,
+    )
+    .await?;
+
+    // Also record as an access
+    record_access(
+        &pool,
+        req.user_id,
+        req.property_id,
+        &req.selected_type,
+        req.selected_id,
+        "search_click",
+    )
+    .await?;
+
+    Ok((StatusCode::OK, Json(serde_json::json!({"status": "ok"}))))
+}
+
+/// Record an entity access (page view, edit, etc).
+pub async fn access(
+    State(pool): State<PgPool>,
+    Json(req): Json<AccessRequest>,
+) -> Result<impl IntoResponse, LauncherError> {
+    record_access(
+        &pool,
+        req.user_id,
+        req.property_id,
+        &req.entity_type,
+        req.entity_id,
+        &req.access_type,
+    )
+    .await?;
+
+    Ok((StatusCode::OK, Json(serde_json::json!({"status": "ok"}))))
+}
+
+// =============================================================================
+// Helpers
+// =============================================================================
+
+/// Get permissions from user role for command filtering.
+fn get_user_permissions(role: &Option<String>) -> Vec<String> {
+    let role_str = role.as_deref().unwrap_or("property_admin");
+    match role_str.to_lowercase().as_str() {
+        "super_admin" | "superadmin" => vec![
+            "parking:guest_pass:create".to_string(),
+            "parking:vehicle:create".to_string(),
+            "parking:pass:create".to_string(),
+            "parking:vehicle:read".to_string(),
+            "people:resident:create".to_string(),
+            "people:prospect:create".to_string(),
+            "units:read".to_string(),
+        ],
+        "property_admin" => vec![
+            "parking:guest_pass:create".to_string(),
+            "parking:vehicle:create".to_string(),
+            "parking:pass:create".to_string(),
+            "parking:vehicle:read".to_string(),
+            "people:resident:create".to_string(),
+            "units:read".to_string(),
+        ],
+        "enforcement" => vec![
+            "parking:vehicle:read".to_string(),
+            "parking:guest_pass:create".to_string(),
+        ],
+        "leasing" => vec![
+            "people:resident:create".to_string(),
+            "people:prospect:create".to_string(),
+            "units:read".to_string(),
+        ],
+        _ => vec!["units:read".to_string()],
+    }
+}
+
+/// Resolve an entity ID to a SearchResult.
+async fn resolve_entity(
+    pool: &PgPool,
+    property_id: Uuid,
+    entity_type: &str,
+    entity_id: Uuid,
+) -> Option<SearchResult> {
+    match entity_type {
+        "unit" => {
+            let row = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<i64>)>(
+                r#"
+                SELECT u.id, u.label, p.name,
+                    (SELECT COUNT(*) FROM residents r WHERE r.unit_id = u.id AND r.status = 'current')
+                FROM units u
+                JOIN properties p ON u.property_id = p.id
+                WHERE u.id = $1 AND u.property_id = $2
+                "#,
+            )
+            .bind(entity_id)
+            .bind(property_id)
+            .fetch_optional(pool)
+            .await
+            .ok()??;
+
+            Some(SearchResult {
+                id: row.0,
+                entity_type: EntityType::Unit,
+                title: format!("Unit {}", row.1),
+                subtitle: row.2,
+                icon: "home",
+                href: format!("/units/{}", row.0),
+                score: 0.0,
+                match_reason: Some("recent".to_string()),
+            })
+        }
+        "person" => {
+            let row = sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+                r#"
+                SELECT p.id, p.first_name, p.last_name, u.label
+                FROM persons p
+                LEFT JOIN residents r ON r.person_id = p.id AND r.status = 'current'
+                LEFT JOIN units u ON r.unit_id = u.id
+                WHERE p.id = $1 AND p.property_id = $2
+                "#,
+            )
+            .bind(entity_id)
+            .bind(property_id)
+            .fetch_optional(pool)
+            .await
+            .ok()??;
+
+            Some(SearchResult {
+                id: row.0,
+                entity_type: EntityType::Person,
+                title: format!("{} {}", row.1, row.2),
+                subtitle: row.3.map(|u| format!("Unit {}", u)),
+                icon: "user",
+                href: format!("/people/{}", row.0),
+                score: 0.0,
+                match_reason: Some("recent".to_string()),
+            })
+        }
+        "vehicle" => {
+            let row = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
+                r#"
+                SELECT v.id, v.plate, v.make, v.model
+                FROM parking_vehicles v
+                WHERE v.id = $1
+                "#,
+            )
+            .bind(entity_id)
+            .fetch_optional(pool)
+            .await
+            .ok()??;
+
+            let subtitle = match (row.2, row.3) {
+                (Some(make), Some(model)) => Some(format!("{} {}", make, model)),
+                (Some(make), None) => Some(make),
+                _ => None,
+            };
+
+            Some(SearchResult {
+                id: row.0,
+                entity_type: EntityType::Vehicle,
+                title: row.1.to_uppercase(),
+                subtitle,
+                icon: "car",
+                href: format!("/parking/vehicles/{}", row.0),
+                score: 0.0,
+                match_reason: Some("recent".to_string()),
+            })
+        }
+        "pass" => {
+            let row = sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+                r#"
+                SELECT pp.id, pp.pass_code, pp.category::text, u.label
+                FROM parking_passes pp
+                LEFT JOIN units u ON pp.unit_id = u.id
+                WHERE pp.id = $1 AND pp.property_id = $2
+                "#,
+            )
+            .bind(entity_id)
+            .bind(property_id)
+            .fetch_optional(pool)
+            .await
+            .ok()??;
+
+            Some(SearchResult {
+                id: row.0,
+                entity_type: EntityType::Pass,
+                title: format!("Pass {}", row.1),
+                subtitle: row.3.map(|u| format!("{} - Unit {}", row.2, u)),
+                icon: "ticket",
+                href: format!("/parking/passes/{}", row.0),
+                score: 0.0,
+                match_reason: Some("recent".to_string()),
+            })
+        }
+        _ => None,
+    }
+}

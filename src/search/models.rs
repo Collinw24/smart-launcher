@@ -1,0 +1,265 @@
+//! Search models and types.
+
+use serde::{Deserialize, Serialize};
+use sqlx::FromRow;
+use uuid::Uuid;
+
+/// Supported entity types for search.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EntityType {
+    Unit,
+    Person,
+    Vehicle,
+    Pass,
+    GuestPass,
+}
+
+impl EntityType {
+    pub fn icon(&self) -> &'static str {
+        match self {
+            EntityType::Unit => "home",
+            EntityType::Person => "user",
+            EntityType::Vehicle => "car",
+            EntityType::Pass => "ticket",
+            EntityType::GuestPass => "clock",
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            EntityType::Unit => "unit",
+            EntityType::Person => "person",
+            EntityType::Vehicle => "vehicle",
+            EntityType::Pass => "pass",
+            EntityType::GuestPass => "guest_pass",
+        }
+    }
+}
+
+/// A single search result.
+#[derive(Debug, Clone, Serialize)]
+pub struct SearchResult {
+    pub id: Uuid,
+    #[serde(rename = "type")]
+    pub entity_type: EntityType,
+    pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    pub icon: &'static str,
+    pub href: String,
+    pub score: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub match_reason: Option<String>,
+}
+
+/// Match type for ranking.
+#[derive(Debug, Clone, Copy)]
+pub enum MatchType {
+    Exact,
+    Prefix,
+    Contains,
+    Fuzzy,
+}
+
+impl MatchType {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            MatchType::Exact => "exact",
+            MatchType::Prefix => "prefix",
+            MatchType::Contains => "contains",
+            MatchType::Fuzzy => "fuzzy",
+        }
+    }
+
+    pub fn base_score(&self) -> f64 {
+        match self {
+            MatchType::Exact => 1.0,
+            MatchType::Prefix => 0.9,
+            MatchType::Contains => 0.7,
+            MatchType::Fuzzy => 0.5,
+        }
+    }
+}
+
+/// Search request parameters.
+#[derive(Debug, Deserialize)]
+pub struct SearchParams {
+    pub q: String,
+    pub property_id: Uuid,
+    #[serde(default)]
+    pub types: Option<Vec<String>>,
+    #[serde(default = "default_limit")]
+    pub limit: i32,
+}
+
+fn default_limit() -> i32 {
+    5
+}
+
+/// Search response metadata.
+#[derive(Debug, Serialize)]
+pub struct SearchMeta {
+    pub query: String,
+    pub duration_ms: u64,
+    pub total: usize,
+    pub personalized: bool,
+}
+
+/// Full search response.
+#[derive(Debug, Serialize)]
+pub struct SearchResponse {
+    pub results: Vec<SearchResult>,
+    pub commands: Vec<super::super::commands::LauncherCommand>,
+    pub meta: SearchMeta,
+}
+
+/// Suggestions request parameters.
+#[derive(Debug, Deserialize)]
+pub struct SuggestionsParams {
+    pub property_id: Uuid,
+}
+
+/// Zero-state suggestions response.
+#[derive(Debug, Serialize)]
+pub struct SuggestionsResponse {
+    pub recent: Vec<SearchResult>,
+    pub suggested: Vec<SearchResult>,
+    pub quick_actions: Vec<super::super::commands::LauncherCommand>,
+}
+
+// Database row types
+
+#[derive(Debug, FromRow)]
+pub struct UnitRow {
+    pub id: Uuid,
+    pub label: String,
+    pub property_name: Option<String>,
+    pub resident_count: Option<i64>,
+    pub match_type: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+pub struct PersonRow {
+    pub id: Uuid,
+    pub first_name: String,
+    pub last_name: String,
+    pub full_name: Option<String>,
+    pub email: Option<String>,
+    pub person_type: String,
+    pub unit_label: Option<String>,
+    pub match_type: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+pub struct VehicleRow {
+    pub id: Uuid,
+    pub plate: String,
+    pub make: Option<String>,
+    pub model: Option<String>,
+    pub color: Option<String>,
+    pub unit_label: Option<String>,
+    pub match_type: Option<String>,
+}
+
+#[derive(Debug, FromRow)]
+pub struct PassRow {
+    pub id: Uuid,
+    pub pass_code: String,
+    pub category: String,
+    pub status: String,
+    pub unit_label: Option<String>,
+    pub match_type: Option<String>,
+}
+
+// Conversions
+
+impl From<UnitRow> for SearchResult {
+    fn from(row: UnitRow) -> Self {
+        let match_type = row.match_type.as_deref().unwrap_or("prefix");
+        let subtitle = match (row.property_name, row.resident_count) {
+            (Some(prop), Some(count)) if count > 0 => {
+                Some(format!("{} - {} resident{}", prop, count, if count == 1 { "" } else { "s" }))
+            }
+            (Some(prop), _) => Some(prop),
+            _ => None,
+        };
+
+        SearchResult {
+            id: row.id,
+            entity_type: EntityType::Unit,
+            title: format!("Unit {}", row.label),
+            subtitle,
+            icon: EntityType::Unit.icon(),
+            href: format!("/units/{}", row.id),
+            score: MatchType::Prefix.base_score(), // Will be adjusted by ranking
+            match_reason: Some(match_type.to_string()),
+        }
+    }
+}
+
+impl From<PersonRow> for SearchResult {
+    fn from(row: PersonRow) -> Self {
+        let match_type = row.match_type.as_deref().unwrap_or("prefix");
+        let subtitle = match (&row.unit_label, row.person_type.as_str()) {
+            (Some(unit), "resident") => Some(format!("Resident - Unit {}", unit)),
+            (None, "resident") => Some("Resident".to_string()),
+            (_, ptype) => Some(ptype.replace('_', " ")),
+        };
+
+        SearchResult {
+            id: row.id,
+            entity_type: EntityType::Person,
+            title: format!("{} {}", row.first_name, row.last_name),
+            subtitle,
+            icon: EntityType::Person.icon(),
+            href: format!("/people/{}", row.id),
+            score: MatchType::Prefix.base_score(),
+            match_reason: Some(match_type.to_string()),
+        }
+    }
+}
+
+impl From<VehicleRow> for SearchResult {
+    fn from(row: VehicleRow) -> Self {
+        let match_type = row.match_type.as_deref().unwrap_or("prefix");
+        let subtitle = match (&row.make, &row.model, &row.unit_label) {
+            (Some(make), Some(model), Some(unit)) => Some(format!("{} {} - Unit {}", make, model, unit)),
+            (Some(make), Some(model), None) => Some(format!("{} {}", make, model)),
+            (_, _, Some(unit)) => Some(format!("Unit {}", unit)),
+            _ => None,
+        };
+
+        SearchResult {
+            id: row.id,
+            entity_type: EntityType::Vehicle,
+            title: row.plate.to_uppercase(),
+            subtitle,
+            icon: EntityType::Vehicle.icon(),
+            href: format!("/parking/vehicles/{}", row.id),
+            score: MatchType::Prefix.base_score(),
+            match_reason: Some(match_type.to_string()),
+        }
+    }
+}
+
+impl From<PassRow> for SearchResult {
+    fn from(row: PassRow) -> Self {
+        let match_type = row.match_type.as_deref().unwrap_or("prefix");
+        let subtitle = match &row.unit_label {
+            Some(unit) => Some(format!("{} - Unit {}", row.category, unit)),
+            None => Some(row.category.clone()),
+        };
+
+        SearchResult {
+            id: row.id,
+            entity_type: EntityType::Pass,
+            title: format!("Pass {}", row.pass_code),
+            subtitle,
+            icon: EntityType::Pass.icon(),
+            href: format!("/parking/passes/{}", row.id),
+            score: MatchType::Prefix.base_score(),
+            match_reason: Some(match_type.to_string()),
+        }
+    }
+}
