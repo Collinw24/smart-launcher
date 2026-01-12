@@ -272,6 +272,36 @@ pub async fn access(
     Ok((StatusCode::OK, Json(serde_json::json!({"status": "ok"}))))
 }
 
+/// POST /api/launcher/cleanup - Clean up old launcher data.
+/// Admin-only endpoint to prune historical search and access data.
+pub async fn cleanup(
+    State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
+) -> Result<impl IntoResponse, LauncherError> {
+    // Only super admins can run cleanup
+    if user.role != "super_admin" {
+        return Err(LauncherError::Forbidden);
+    }
+
+    // Retain 90 days of data
+    let retention_days = 90;
+    let (searches_deleted, accesses_deleted) =
+        crate::signals::cleanup_old_data(&pool, retention_days).await
+            .map_err(LauncherError::Database)?;
+
+    tracing::info!(
+        "Launcher cleanup: deleted {} searches, {} accesses (retention: {} days)",
+        searches_deleted, accesses_deleted, retention_days
+    );
+
+    Ok((StatusCode::OK, Json(serde_json::json!({
+        "status": "ok",
+        "searches_deleted": searches_deleted,
+        "accesses_deleted": accesses_deleted,
+        "retention_days": retention_days
+    }))))
+}
+
 // =============================================================================
 // Helpers
 // =============================================================================

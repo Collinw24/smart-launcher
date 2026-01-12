@@ -211,4 +211,5 @@ pub fn router() -> Router<PgPool> {
         .route("/suggestions", get(handlers::suggestions))
         .route("/select", post(handlers::select))
         .route("/access", post(handlers::access))
+        .route("/cleanup", post(handlers::cleanup))
 }

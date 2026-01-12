@@ -173,6 +173,7 @@ pub async fn record_access(
 }
 
 /// Get recent items for suggestions.
+/// Only considers accesses from the last 30 days.
 pub async fn get_recent_items(
     pool: &PgPool,
     user_id: Uuid,
@@ -185,7 +186,9 @@ pub async fn get_recent_items(
             entity_id,
             entity_type
         FROM launcher_access_log
-        WHERE user_id = $1 AND property_id = $2
+        WHERE user_id = $1
+          AND property_id = $2
+          AND created_at > NOW() - INTERVAL '30 days'
         ORDER BY entity_id, entity_type, created_at DESC
         LIMIT $3
         "#,
@@ -197,4 +200,36 @@ pub async fn get_recent_items(
     .await?;
 
     Ok(items)
+}
+
+/// Cleanup old launcher data.
+/// Deletes searches and access logs older than the specified days.
+/// Returns (searches_deleted, accesses_deleted).
+pub async fn cleanup_old_data(
+    pool: &PgPool,
+    retention_days: i32,
+) -> Result<(u64, u64), sqlx::Error> {
+    // Delete old searches
+    let searches_result = sqlx::query(
+        r#"
+        DELETE FROM launcher_searches
+        WHERE created_at < NOW() - INTERVAL '1 day' * $1
+        "#,
+    )
+    .bind(retention_days)
+    .execute(pool)
+    .await?;
+
+    // Delete old access logs
+    let accesses_result = sqlx::query(
+        r#"
+        DELETE FROM launcher_access_log
+        WHERE created_at < NOW() - INTERVAL '1 day' * $1
+        "#,
+    )
+    .bind(retention_days)
+    .execute(pool)
+    .await?;
+
+    Ok((searches_result.rows_affected(), accesses_result.rows_affected()))
 }
