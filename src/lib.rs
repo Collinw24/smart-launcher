@@ -44,6 +44,7 @@ pub mod commands;
 pub mod context;
 pub mod error;
 pub mod grammar;
+pub mod intent;
 pub mod prefetch;
 pub mod search;
 pub mod settings;
@@ -51,7 +52,7 @@ pub mod signals;
 
 mod handlers;
 
-use search::{SearchRegistry, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider, TeamSearchProvider}};
+use search::{SearchRegistry, TantivyService, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider, TeamSearchProvider}};
 
 /// Create the default search registry with all built-in providers.
 pub fn create_search_registry() -> SearchRegistry {
@@ -63,11 +64,12 @@ pub fn create_search_registry() -> SearchRegistry {
     registry
 }
 
-/// Combined state for launcher handlers (pool + cache for adaptive learning).
+/// Combined state for launcher handlers (pool + cache for adaptive learning + search).
 #[derive(Clone)]
 pub struct LauncherState {
     pub pool: PgPool,
     pub cache: cache::Cache,
+    pub tantivy: Arc<TantivyService>,
 }
 
 impl FromRef<LauncherState> for PgPool {
@@ -79,6 +81,12 @@ impl FromRef<LauncherState> for PgPool {
 impl FromRef<LauncherState> for cache::Cache {
     fn from_ref(state: &LauncherState) -> Self {
         state.cache.clone()
+    }
+}
+
+impl FromRef<LauncherState> for Arc<TantivyService> {
+    fn from_ref(state: &LauncherState) -> Self {
+        state.tantivy.clone()
     }
 }
 
@@ -205,7 +213,8 @@ impl Module for LauncherModule {
     fn api_router(&self, pool: PgPool) -> Router {
         let redis_url = std::env::var("REDIS_URL").ok();
         let cache = futures::executor::block_on(cache::Cache::new(redis_url.as_deref()));
-        let state = LauncherState { pool, cache };
+        let tantivy = Arc::new(TantivyService::new());
+        let state = LauncherState { pool, cache, tantivy };
         router().with_state(state)
     }
 
@@ -230,6 +239,11 @@ impl Module for LauncherModule {
                 description: "Clean up old adaptive signals",
                 trigger: JobTrigger::Scheduled { cron: "0 4 * * 0" },
             },
+            JobDefinition {
+                id: "launcher.reindex-search",
+                description: "Rebuild Tantivy search indices for all properties",
+                trigger: JobTrigger::Manual,
+            },
         ]
     }
 
@@ -246,6 +260,16 @@ impl Module for LauncherModule {
             }
             "launcher.cleanup-signals" => {
                 adaptive::jobs::cleanup_old_signals(&cache).await
+            }
+            "launcher.reindex-search" => {
+                // Reindex is triggered via API endpoint since TantivyService is in-memory
+                // and needs to be the same instance used by handlers
+                Ok(JobResult {
+                    success: true,
+                    items_processed: 0,
+                    message: Some("Use POST /launcher/reindex to trigger reindexing".to_string()),
+                    duration_ms: 0,
+                })
             }
             _ => Err(JobError::NotFound(format!(
                 "Job '{}' not found in launcher module",
@@ -289,5 +313,8 @@ pub fn router() -> Router<LauncherState> {
         .route("/access", post(handlers::access))
         .route("/command-executed", post(handlers::command_executed))
         .route("/cleanup", post(handlers::cleanup))
+        .route("/reindex", post(handlers::reindex))
+        .route("/index-status", get(handlers::index_status))
+        .route("/sync-entity", post(handlers::sync_entity))
         .route("/ws", get(prefetch::ws_handler))
 }

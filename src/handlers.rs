@@ -18,6 +18,7 @@ use crate::{
     create_search_registry,
     error::LauncherError,
     grammar::{parse_query, ParsedQuery},
+    intent::{analyze_query_full, Intent, NavigationDestination},
     search::{apply_ranking, ActionContext, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
     LauncherState,
@@ -37,6 +38,9 @@ pub struct SearchParams {
     pub user_role: Option<String>,
     #[serde(default = "default_limit")]
     pub limit: i32,
+    /// Use Tantivy for fast full-text search (if indexed)
+    #[serde(default)]
+    pub fast: bool,
 }
 
 fn default_limit() -> i32 {
@@ -58,6 +62,31 @@ pub struct SearchMeta {
     pub duration_ms: u64,
     pub total: usize,
     pub personalized: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detected_intent: Option<DetectedIntent>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct DetectedIntent {
+    #[serde(rename = "type")]
+    pub intent_type: String,
+    pub confidence: f32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filters: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub entity_hint: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub extracted_entities: Vec<ExtractedEntityInfo>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ExtractedEntityInfo {
+    #[serde(rename = "type")]
+    pub entity_type: String,
+    pub reference: String,
+    pub confidence: f32,
 }
 
 #[derive(Debug, Deserialize)]
@@ -163,6 +192,116 @@ pub async fn search(
         return Err(LauncherError::InvalidQuery("Query cannot be empty".into()));
     }
 
+    // Run full intent detection with entity extraction
+    let analysis = analyze_query_full(query);
+    let intent_match = &analysis.intent_match;
+    let detected_intent = build_detected_intent(&analysis);
+
+    // Handle high-confidence intents directly
+    if intent_match.confidence >= 0.85 {
+        match &intent_match.intent {
+            Intent::Help => {
+                let user_permissions = get_user_permissions(&params.user_role);
+                return Ok(Json(SearchResponse {
+                    results: vec![],
+                    commands: get_commands(&user_permissions),
+                    meta: SearchMeta {
+                        query: query.to_string(),
+                        duration_ms: start.elapsed().as_millis() as u64,
+                        total: 0,
+                        personalized: false,
+                        detected_intent,
+                    },
+                    action_context: None,
+                }));
+            }
+            Intent::Navigate(nav) => {
+                let href = match &nav.destination {
+                    NavigationDestination::Dashboard => "/dashboard",
+                    NavigationDestination::Settings => "/settings",
+                    NavigationDestination::Units => "/units",
+                    NavigationDestination::Residents => "/residents",
+                    NavigationDestination::Parking => "/parking",
+                    NavigationDestination::Leasing => "/leasing",
+                    NavigationDestination::Team => "/settings/team",
+                    NavigationDestination::Reports => "/reports",
+                    NavigationDestination::Custom(path) => path.as_str(),
+                };
+
+                let nav_result = SearchResult {
+                    id: format!("nav:{}", href),
+                    entity_type: EntityType::Setting,
+                    title: format!("Go to {}", format_destination(&nav.destination)),
+                    subtitle: Some(href.to_string()),
+                    icon: "arrow-right",
+                    href: href.to_string(),
+                    score: 1.0,
+                    match_reason: Some("intent".to_string()),
+                    deep_paths: vec![],
+                    context_hint: None,
+                };
+
+                return Ok(Json(SearchResponse {
+                    results: vec![nav_result],
+                    commands: vec![],
+                    meta: SearchMeta {
+                        query: query.to_string(),
+                        duration_ms: start.elapsed().as_millis() as u64,
+                        total: 1,
+                        personalized: false,
+                        detected_intent,
+                    },
+                    action_context: None,
+                }));
+            }
+            Intent::Create(create) => {
+                let user_permissions = get_user_permissions(&params.user_role);
+                let create_commands: Vec<_> = get_commands(&user_permissions)
+                    .into_iter()
+                    .filter(|c| {
+                        c.id.starts_with("new-")
+                            && matches_entity_type(&c.id, create.entity_type)
+                    })
+                    .collect();
+
+                return Ok(Json(SearchResponse {
+                    results: vec![],
+                    commands: create_commands,
+                    meta: SearchMeta {
+                        query: query.to_string(),
+                        duration_ms: start.elapsed().as_millis() as u64,
+                        total: 0,
+                        personalized: false,
+                        detected_intent,
+                    },
+                    action_context: None,
+                }));
+            }
+            Intent::Search(search_intent) => {
+                // Use intent to guide search - will be handled below with enhanced filtering
+                let search_query = if intent_match.remaining_query.is_empty() {
+                    // If no remaining query, search broadly for the entity type
+                    ""
+                } else {
+                    intent_match.remaining_query.as_str()
+                };
+
+                return execute_intent_search(
+                    &state,
+                    &params,
+                    query,
+                    search_query,
+                    search_intent,
+                    detected_intent,
+                    start,
+                )
+                .await;
+            }
+            _ => {}
+        }
+    }
+
+    // Fall back to grammar parsing for unrecognized or low-confidence queries
     let parsed = parse_query(query);
 
     match parsed {
@@ -183,6 +322,7 @@ pub async fn search(
                     duration_ms: start.elapsed().as_millis() as u64,
                     total: 0,
                     personalized: false,
+                    detected_intent: None,
                 },
                 action_context: None,
             }));
@@ -229,6 +369,7 @@ pub async fn search(
                     duration_ms: start.elapsed().as_millis() as u64,
                     total,
                     personalized,
+                    detected_intent: None,
                 },
                 action_context,
             }));
@@ -252,16 +393,32 @@ pub async fn search(
                     duration_ms: start.elapsed().as_millis() as u64,
                     total: 0,
                     personalized: false,
+                    detected_intent: None,
                 },
                 action_context: None,
             }));
         }
 
         ParsedQuery::Entity { ref identifier } | ParsedQuery::Search { text: ref identifier } => {
-            let registry = create_search_registry();
-            let mut results = registry
-                .search_all(&state.pool, &params.property_id, identifier, params.limit)
-                .await;
+            // Try Tantivy fast path if requested and index exists
+            let mut results = if params.fast && state.tantivy.engine().has_index(&params.property_id) {
+                state.tantivy
+                    .search(&params.property_id, identifier, params.limit as usize)
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, "Tantivy search failed, falling back to SQL");
+                        vec![]
+                    })
+            } else {
+                vec![]
+            };
+
+            // Fall back to SQL providers if Tantivy returned no results or wasn't used
+            if results.is_empty() {
+                let registry = create_search_registry();
+                results = registry
+                    .search_all(&state.pool, &params.property_id, identifier, params.limit)
+                    .await;
+            }
 
             let personalized = apply_ranking_if_user(&state.pool, &params, &mut results).await;
             results.truncate(params.limit as usize);
@@ -279,6 +436,7 @@ pub async fn search(
                     duration_ms: start.elapsed().as_millis() as u64,
                     total,
                     personalized,
+                    detected_intent: None,
                 },
                 action_context: None,
             }));
@@ -803,5 +961,315 @@ async fn resolve_passes_batch(pool: &PgPool, property_id: &str, ids: Vec<String>
         context_hint: None,
     })
     .collect()
+}
+
+// =============================================================================
+// Tantivy Index Management
+// =============================================================================
+
+#[derive(Debug, Deserialize)]
+pub struct ReindexParams {
+    pub property_id: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ReindexResponse {
+    pub status: String,
+    pub documents_indexed: usize,
+    pub duration_ms: u64,
+}
+
+/// POST /api/launcher/reindex - Rebuild Tantivy index for a property.
+/// This populates the in-memory search index from the database.
+pub async fn reindex(
+    State(state): State<LauncherState>,
+    Extension(user): Extension<CurrentUser>,
+    Json(params): Json<ReindexParams>,
+) -> Result<impl IntoResponse, LauncherError> {
+    // Only admins can trigger reindex
+    if !matches!(user.role.as_str(), "super_admin" | "property_admin") {
+        return Err(LauncherError::Forbidden);
+    }
+
+    require_property_access(&state.pool, &user, &params.property_id).await?;
+
+    let start = std::time::Instant::now();
+
+    let count = state.tantivy
+        .index_property(&state.pool, &params.property_id)
+        .await?;
+
+    let duration_ms = start.elapsed().as_millis() as u64;
+
+    tracing::info!(
+        property_id = %params.property_id,
+        documents = count,
+        duration_ms = duration_ms,
+        "Tantivy index rebuilt"
+    );
+
+    Ok(Json(ReindexResponse {
+        status: "ok".to_string(),
+        documents_indexed: count,
+        duration_ms,
+    }))
+}
+
+/// GET /api/launcher/index-status - Check Tantivy index status for a property.
+pub async fn index_status(
+    State(state): State<LauncherState>,
+    Extension(user): Extension<CurrentUser>,
+    Query(params): Query<ReindexParams>,
+) -> Result<impl IntoResponse, LauncherError> {
+    require_property_access(&state.pool, &user, &params.property_id).await?;
+
+    let has_index = state.tantivy.engine().has_index(&params.property_id);
+    let doc_count = if has_index {
+        state.tantivy.engine().document_count(&params.property_id).unwrap_or(0)
+    } else {
+        0
+    };
+
+    Ok(Json(serde_json::json!({
+        "property_id": params.property_id,
+        "indexed": has_index,
+        "document_count": doc_count
+    })))
+}
+
+#[derive(Debug, Deserialize)]
+pub struct SyncEntityParams {
+    pub property_id: String,
+    pub entity_type: String,
+    pub entity_id: String,
+}
+
+/// POST /api/launcher/sync-entity - Sync a single entity to the Tantivy index.
+/// Call this after creating/updating/deleting an entity to keep the index fresh.
+pub async fn sync_entity(
+    State(state): State<LauncherState>,
+    Extension(user): Extension<CurrentUser>,
+    Json(params): Json<SyncEntityParams>,
+) -> Result<impl IntoResponse, LauncherError> {
+    require_property_access(&state.pool, &user, &params.property_id).await?;
+
+    // Only sync if the property has an index
+    if !state.tantivy.engine().has_index(&params.property_id) {
+        return Ok(Json(serde_json::json!({
+            "status": "skipped",
+            "reason": "property not indexed"
+        })));
+    }
+
+    match params.entity_type.as_str() {
+        "unit" => {
+            state.tantivy
+                .sync_unit(&state.pool, &params.property_id, &params.entity_id)
+                .await?;
+        }
+        "person" => {
+            state.tantivy
+                .sync_person(&state.pool, &params.property_id, &params.entity_id)
+                .await?;
+        }
+        _ => {
+            // Unknown entity type - skip silently
+            return Ok(Json(serde_json::json!({
+                "status": "skipped",
+                "reason": "unsupported entity type"
+            })));
+        }
+    }
+
+    Ok(Json(serde_json::json!({
+        "status": "ok",
+        "entity_type": params.entity_type,
+        "entity_id": params.entity_id
+    })))
+}
+
+// =============================================================================
+// Intent Detection Helpers
+// =============================================================================
+
+use crate::intent::{FullAnalysis, SearchIntent, SearchFilter};
+
+fn build_detected_intent(analysis: &FullAnalysis) -> Option<DetectedIntent> {
+    let intent_match = &analysis.intent_match;
+
+    let (intent_type, entity_type, filters, entity_hint) = match &intent_match.intent {
+        Intent::Search(s) => {
+            let filters: Vec<String> = s
+                .filters
+                .iter()
+                .map(|f| match f {
+                    SearchFilter::Status { value } => format!("status:{}", value),
+                    SearchFilter::Type { value } => format!("type:{}", value),
+                    SearchFilter::Recent => "recent".to_string(),
+                    SearchFilter::Overdue => "overdue".to_string(),
+                })
+                .collect();
+            (
+                "search",
+                s.entity_type.map(|t| t.as_str().to_string()),
+                if filters.is_empty() { None } else { Some(filters) },
+                s.entity_hint.clone(),
+            )
+        }
+        Intent::Create(c) => ("create", Some(c.entity_type.as_str().to_string()), None, None),
+        Intent::Navigate(_) => ("navigate", None, None, None),
+        Intent::Action(a) => ("action", Some(a.action.clone()), None, a.target_hint.clone()),
+        Intent::Help => ("help", None, None, None),
+        Intent::Unknown => return None,
+    };
+
+    let extracted_entities: Vec<ExtractedEntityInfo> = analysis
+        .extracted_entities
+        .iter()
+        .map(|e| ExtractedEntityInfo {
+            entity_type: e.entity_type.as_str().to_string(),
+            reference: e.reference.clone(),
+            confidence: e.confidence,
+        })
+        .collect();
+
+    Some(DetectedIntent {
+        intent_type: intent_type.to_string(),
+        confidence: intent_match.confidence,
+        entity_type,
+        filters,
+        entity_hint,
+        extracted_entities,
+    })
+}
+
+fn format_destination(dest: &NavigationDestination) -> String {
+    match dest {
+        NavigationDestination::Dashboard => "Dashboard".to_string(),
+        NavigationDestination::Settings => "Settings".to_string(),
+        NavigationDestination::Units => "Units".to_string(),
+        NavigationDestination::Residents => "Residents".to_string(),
+        NavigationDestination::Parking => "Parking".to_string(),
+        NavigationDestination::Leasing => "Leasing".to_string(),
+        NavigationDestination::Team => "Team".to_string(),
+        NavigationDestination::Reports => "Reports".to_string(),
+        NavigationDestination::Custom(s) => s.clone(),
+    }
+}
+
+fn matches_entity_type(command_id: &str, entity_type: EntityType) -> bool {
+    match entity_type {
+        EntityType::Pass => command_id.contains("pass"),
+        EntityType::GuestPass => command_id.contains("guest"),
+        EntityType::Vehicle => command_id.contains("vehicle"),
+        EntityType::Person => command_id.contains("resident") || command_id.contains("person"),
+        EntityType::Unit => command_id.contains("unit"),
+        EntityType::Lease => command_id.contains("lease"),
+        _ => false,
+    }
+}
+
+async fn execute_intent_search(
+    state: &LauncherState,
+    params: &SearchParams,
+    original_query: &str,
+    search_query: &str,
+    search_intent: &SearchIntent,
+    detected_intent: Option<DetectedIntent>,
+    start: std::time::Instant,
+) -> Result<Json<SearchResponse>, LauncherError> {
+    let registry = create_search_registry();
+
+    // Determine what to search for:
+    // 1. If we have an entity_hint (e.g., "204" from "unit 204"), use that
+    // 2. Otherwise use the remaining search_query
+    let effective_query = search_intent
+        .entity_hint
+        .as_deref()
+        .unwrap_or(search_query);
+
+    // If we have an entity type hint, search that type specifically
+    let mut results = if let Some(entity_type) = search_intent.entity_type {
+        // Search with type filter
+        let all_results = if effective_query.is_empty() {
+            // No remaining query - get recent/popular of this type
+            registry
+                .search_all(&state.pool, &params.property_id, "", params.limit)
+                .await
+        } else {
+            registry
+                .search_all(&state.pool, &params.property_id, effective_query, params.limit)
+                .await
+        };
+
+        // Filter to the intended type
+        all_results
+            .into_iter()
+            .filter(|r| r.entity_type == entity_type)
+            .collect::<Vec<_>>()
+    } else {
+        // No type hint - search everything
+        if effective_query.is_empty() {
+            vec![]
+        } else {
+            registry
+                .search_all(&state.pool, &params.property_id, effective_query, params.limit)
+                .await
+        }
+    };
+
+    // Apply status filters if present
+    for filter in &search_intent.filters {
+        match filter {
+            SearchFilter::Status { value } => {
+                // Filter results by status (context_hint or match_reason might indicate status)
+                // This is a hint - actual filtering would need DB support
+                tracing::debug!(status = %value, "Intent filter: status");
+            }
+            SearchFilter::Recent => {
+                // Boost recent items - already handled by ranking
+            }
+            SearchFilter::Overdue => {
+                // Would need to filter by overdue status
+                tracing::debug!("Intent filter: overdue");
+            }
+            _ => {}
+        }
+    }
+
+    let personalized = apply_ranking_if_user(&state.pool, params, &mut results).await;
+    results.truncate(params.limit as usize);
+
+    // Get matching commands
+    let user_permissions = get_user_permissions(&params.user_role);
+    let commands = if search_query.is_empty() {
+        get_commands(&user_permissions)
+            .into_iter()
+            .filter(|c| {
+                if let Some(et) = search_intent.entity_type {
+                    matches_entity_type(&c.id, et)
+                } else {
+                    true
+                }
+            })
+            .collect()
+    } else {
+        filter_commands(&get_commands(&user_permissions), search_query)
+    };
+
+    let total = results.len();
+
+    Ok(Json(SearchResponse {
+        results,
+        commands,
+        meta: SearchMeta {
+            query: original_query.to_string(),
+            duration_ms: start.elapsed().as_millis() as u64,
+            total,
+            personalized,
+            detected_intent,
+        },
+        action_context: None,
+    }))
 }
 
