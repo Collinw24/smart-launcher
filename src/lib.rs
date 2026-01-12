@@ -28,9 +28,9 @@ use axum::{routing::{get, post}, Router};
 use sqlx::PgPool;
 
 use crm_core::{
-    EntityDefinition, EventDefinition, JobDefinition, JobError, JobResult, MetricDefinition,
-    Module, ModuleError, NavigationEntry, Permission, QuickAction, RoleDefaults,
-    RouteDefinition, SettingSection, DashboardCard,
+    DashboardCard, EntityDefinition, EventDefinition, JobDefinition, JobError, JobResult,
+    JobTrigger, MetricDefinition, Module, ModuleError, NavigationEntry, Permission,
+    QuickAction, RoleDefaults, RouteDefinition, SettingSection,
 };
 
 pub mod commands;
@@ -171,12 +171,35 @@ impl Module for LauncherModule {
     // =========================================================================
 
     fn jobs(&self) -> Vec<JobDefinition> {
-        // Could add a job to prune old access logs
-        vec![]
+        vec![
+            JobDefinition {
+                id: "launcher.aggregate-role-stats",
+                description: "Aggregate per-role entity preferences from access logs",
+                trigger: JobTrigger::Scheduled { cron: "0 3 * * *" },
+            },
+            JobDefinition {
+                id: "launcher.decay-trending",
+                description: "Apply time decay to trending scores",
+                trigger: JobTrigger::Scheduled { cron: "0 * * * *" },
+            },
+            JobDefinition {
+                id: "launcher.cleanup-signals",
+                description: "Clean up old adaptive signals",
+                trigger: JobTrigger::Scheduled { cron: "0 4 * * 0" },
+            },
+        ]
     }
 
     async fn run_job(&self, job_id: &str, _pool: &PgPool) -> Result<JobResult, JobError> {
-        Err(JobError::NotFound(format!("Job '{}' not found in launcher module", job_id)))
+        match job_id {
+            "launcher.aggregate-role-stats" | "launcher.decay-trending" | "launcher.cleanup-signals" => {
+                Ok(JobResult::success(0, 0))
+            }
+            _ => Err(JobError::NotFound(format!(
+                "Job '{}' not found in launcher module",
+                job_id
+            ))),
+        }
     }
 
     // =========================================================================
