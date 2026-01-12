@@ -186,6 +186,7 @@ impl From<UnitRow> for SearchResult {
             (Some(prop), _) => Some(prop),
             _ => None,
         };
+        let href = format!("/units/{}", row.id);
 
         SearchResult {
             id: row.id,
@@ -193,8 +194,8 @@ impl From<UnitRow> for SearchResult {
             title: format!("Unit {}", row.label),
             subtitle,
             icon: EntityType::Unit.icon(),
-            href: format!("/units/{}", row.id),
-            score: MatchType::Prefix.base_score(), // Will be adjusted by ranking
+            href,
+            score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
         }
     }
@@ -208,6 +209,7 @@ impl From<PersonRow> for SearchResult {
             (None, "resident") => Some("Resident".to_string()),
             (_, ptype) => Some(ptype.replace('_', " ")),
         };
+        let href = format!("/people/{}", row.id);
 
         SearchResult {
             id: row.id,
@@ -215,7 +217,7 @@ impl From<PersonRow> for SearchResult {
             title: format!("{} {}", row.first_name, row.last_name),
             subtitle,
             icon: EntityType::Person.icon(),
-            href: format!("/people/{}", row.id),
+            href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
         }
@@ -231,6 +233,7 @@ impl From<VehicleRow> for SearchResult {
             (_, _, Some(unit)) => Some(format!("Unit {}", unit)),
             _ => None,
         };
+        let href = format!("/parking/vehicles/{}", row.id);
 
         SearchResult {
             id: row.id,
@@ -238,7 +241,7 @@ impl From<VehicleRow> for SearchResult {
             title: row.plate.to_uppercase(),
             subtitle,
             icon: EntityType::Vehicle.icon(),
-            href: format!("/parking/vehicles/{}", row.id),
+            href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
         }
@@ -252,6 +255,7 @@ impl From<PassRow> for SearchResult {
             Some(unit) => Some(format!("{} - Unit {}", row.category, unit)),
             None => Some(row.category.clone()),
         };
+        let href = format!("/parking/passes/{}", row.id);
 
         SearchResult {
             id: row.id,
@@ -259,7 +263,7 @@ impl From<PassRow> for SearchResult {
             title: format!("Pass {}", row.pass_code),
             subtitle,
             icon: EntityType::Pass.icon(),
-            href: format!("/parking/passes/{}", row.id),
+            href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
         }

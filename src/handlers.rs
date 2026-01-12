@@ -314,8 +314,8 @@ fn get_user_permissions(role: &Option<String>) -> Vec<String> {
 /// This eliminates N+1 queries by fetching all entities of each type in one query.
 async fn resolve_entities_batch(
     pool: &PgPool,
-    property_id: Uuid,
-    items: Vec<(Uuid, String)>,
+    property_id: &str,
+    items: Vec<(String, String)>,
 ) -> Vec<SearchResult> {
     use std::collections::HashMap;
 
@@ -324,11 +324,11 @@ async fn resolve_entities_batch(
     }
 
     // Group entity IDs by type
-    let mut by_type: HashMap<String, Vec<Uuid>> = HashMap::new();
-    let mut order: Vec<(Uuid, String)> = Vec::with_capacity(items.len());
+    let mut by_type: HashMap<String, Vec<String>> = HashMap::new();
+    let mut order: Vec<(String, String)> = Vec::with_capacity(items.len());
 
     for (id, entity_type) in items {
-        by_type.entry(entity_type.clone()).or_default().push(id);
+        by_type.entry(entity_type.clone()).or_default().push(id.clone());
         order.push((id, entity_type));
     }
 
@@ -341,11 +341,11 @@ async fn resolve_entities_batch(
     );
 
     // Build lookup map
-    let mut results_map: HashMap<Uuid, SearchResult> = HashMap::new();
-    for r in units { results_map.insert(r.id, r); }
-    for r in persons { results_map.insert(r.id, r); }
-    for r in vehicles { results_map.insert(r.id, r); }
-    for r in passes { results_map.insert(r.id, r); }
+    let mut results_map: HashMap<String, SearchResult> = HashMap::new();
+    for r in units { results_map.insert(r.id.clone(), r); }
+    for r in persons { results_map.insert(r.id.clone(), r); }
+    for r in vehicles { results_map.insert(r.id.clone(), r); }
+    for r in passes { results_map.insert(r.id.clone(), r); }
 
     // Return in original order
     order.into_iter()
@@ -353,10 +353,10 @@ async fn resolve_entities_batch(
         .collect()
 }
 
-async fn resolve_units_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -> Vec<SearchResult> {
+async fn resolve_units_batch(pool: &PgPool, property_id: &str, ids: Vec<String>) -> Vec<SearchResult> {
     if ids.is_empty() { return vec![]; }
 
-    sqlx::query_as::<_, (Uuid, String, Option<String>, Option<i64>)>(
+    sqlx::query_as::<_, (String, String, Option<String>, Option<i64>)>(
         r#"
         SELECT u.id, u.label, p.name,
             (SELECT COUNT(*) FROM residents r WHERE r.unit_id = u.id AND r.status = 'current')
@@ -372,7 +372,7 @@ async fn resolve_units_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -
     .unwrap_or_default()
     .into_iter()
     .map(|row| SearchResult {
-        id: row.0,
+        id: row.0.clone(),
         entity_type: EntityType::Unit,
         title: format!("Unit {}", row.1),
         subtitle: row.2,
@@ -384,10 +384,10 @@ async fn resolve_units_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -
     .collect()
 }
 
-async fn resolve_persons_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -> Vec<SearchResult> {
+async fn resolve_persons_batch(pool: &PgPool, property_id: &str, ids: Vec<String>) -> Vec<SearchResult> {
     if ids.is_empty() { return vec![]; }
 
-    sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+    sqlx::query_as::<_, (String, String, String, Option<String>)>(
         r#"
         SELECT p.id, p.first_name, p.last_name, u.label
         FROM persons p
@@ -403,7 +403,7 @@ async fn resolve_persons_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>)
     .unwrap_or_default()
     .into_iter()
     .map(|row| SearchResult {
-        id: row.0,
+        id: row.0.clone(),
         entity_type: EntityType::Person,
         title: format!("{} {}", row.1, row.2),
         subtitle: row.3.map(|u| format!("Unit {}", u)),
@@ -415,10 +415,10 @@ async fn resolve_persons_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>)
     .collect()
 }
 
-async fn resolve_vehicles_batch(pool: &PgPool, ids: Vec<Uuid>) -> Vec<SearchResult> {
+async fn resolve_vehicles_batch(pool: &PgPool, ids: Vec<String>) -> Vec<SearchResult> {
     if ids.is_empty() { return vec![]; }
 
-    sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
+    sqlx::query_as::<_, (String, String, Option<String>, Option<String>)>(
         r#"
         SELECT v.id, v.plate, v.make, v.model
         FROM parking_vehicles v
@@ -437,7 +437,7 @@ async fn resolve_vehicles_batch(pool: &PgPool, ids: Vec<Uuid>) -> Vec<SearchResu
             _ => None,
         };
         SearchResult {
-            id: row.0,
+            id: row.0.clone(),
             entity_type: EntityType::Vehicle,
             title: row.1.to_uppercase(),
             subtitle,
@@ -450,10 +450,10 @@ async fn resolve_vehicles_batch(pool: &PgPool, ids: Vec<Uuid>) -> Vec<SearchResu
     .collect()
 }
 
-async fn resolve_passes_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -> Vec<SearchResult> {
+async fn resolve_passes_batch(pool: &PgPool, property_id: &str, ids: Vec<String>) -> Vec<SearchResult> {
     if ids.is_empty() { return vec![]; }
 
-    sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+    sqlx::query_as::<_, (String, String, String, Option<String>)>(
         r#"
         SELECT pp.id, pp.pass_code, pp.category::text, u.label
         FROM parking_passes pp
@@ -468,7 +468,7 @@ async fn resolve_passes_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) 
     .unwrap_or_default()
     .into_iter()
     .map(|row| SearchResult {
-        id: row.0,
+        id: row.0.clone(),
         entity_type: EntityType::Pass,
         title: format!("Pass {}", row.1),
         subtitle: row.3.map(|u| format!("{} - Unit {}", row.2, u)),

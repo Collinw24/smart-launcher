@@ -180,13 +180,13 @@ pub fn search_settings(query: &str, limit: usize) -> Vec<SearchResult> {
         })
         .take(limit)
         .map(|setting| SearchResult {
-            id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, setting.key.as_bytes()),
+            id: format!("setting:{}", setting.key),
             entity_type: EntityType::Setting,
             title: setting.label.to_string(),
             subtitle: Some(format!("{} > {}", setting.module_name, setting.section_title)),
             icon: "settings",
             href: setting.href.to_string(),
-            score: 0.8, // Settings get a good base score
+            score: 0.8,
             match_reason: Some("contains".to_string()),
         })
         .collect()

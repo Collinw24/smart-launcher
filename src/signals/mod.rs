@@ -14,7 +14,7 @@ pub async fn load_user_signals(
     property_id: &str,
 ) -> Result<UserSignals, sqlx::Error> {
     // Load recent accesses with time since access
-    let recent = sqlx::query_as::<_, (Uuid, String, i64)>(
+    let recent = sqlx::query_as::<_, (String, String, i64)>(
         r#"
         SELECT
             entity_id,
@@ -35,7 +35,7 @@ pub async fn load_user_signals(
     .await?;
 
     // Load frequency counts
-    let frequency = sqlx::query_as::<_, (Uuid, String, i64)>(
+    let frequency = sqlx::query_as::<_, (String, String, i64)>(
         r#"
         SELECT
             entity_id,
@@ -66,7 +66,7 @@ pub async fn load_property_signals(
     pool: &PgPool,
     property_id: &str,
 ) -> Result<PropertySignals, sqlx::Error> {
-    let trending = sqlx::query_as::<_, (Uuid, String, i64)>(
+    let trending = sqlx::query_as::<_, (String, String, i64)>(
         r#"
         SELECT
             entity_id,
