@@ -38,3 +38,6 @@ redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
 
 # Parser combinators for action grammar
 nom = "7"
+
+# Iterator utilities
+itertools = "0.13"

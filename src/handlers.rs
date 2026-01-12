@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
+    capabilities::{check_action_permission, default_permissions_for_role},
     commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
     create_search_registry,
     error::LauncherError,
@@ -177,7 +178,24 @@ pub async fn search(
             let personalized = apply_ranking_if_user(&pool, &params, &mut results).await;
             results.truncate(5);
 
-            let target_entity = results.first().map(|r| r.id.clone());
+            // Capability gate: only return action_context if user has permission
+            let action_context = if let Some(target) = results.first() {
+                let role_perms = get_action_permissions(&params.user_role);
+                if check_action_permission(action, target.entity_type, &role_perms).is_some() {
+                    Some(ActionContext {
+                        action: action.clone(),
+                        payload: payload.clone(),
+                        target_entity: Some(target.id.clone()),
+                    })
+                } else {
+                    // Permission denied: silently drop the action context
+                    // User never learns this action exists
+                    None
+                }
+            } else {
+                None
+            };
+
             let total = results.len();
 
             return Ok(Json(SearchResponse {
@@ -189,11 +207,7 @@ pub async fn search(
                     total,
                     personalized,
                 },
-                action_context: Some(ActionContext {
-                    action: action.clone(),
-                    payload: payload.clone(),
-                    target_entity,
-                }),
+                action_context,
             }));
         }
 
@@ -201,6 +215,12 @@ pub async fn search(
             ref action,
             ref payload,
         } => {
+            // Contextual actions require page context from frontend to determine
+            // the target entity type. For now, we return no action_context and
+            // let the frontend handle it with its local knowledge.
+            // TODO: Accept optional `context_entity_type` param from frontend
+            let _ = (action, payload); // Silence unused warnings
+
             return Ok(Json(SearchResponse {
                 results: vec![],
                 commands: vec![],
@@ -210,11 +230,7 @@ pub async fn search(
                     total: 0,
                     personalized: false,
                 },
-                action_context: Some(ActionContext {
-                    action: action.clone(),
-                    payload: payload.clone(),
-                    target_entity: None,
-                }),
+                action_context: None,
             }));
         }
 
@@ -637,6 +653,12 @@ fn get_user_permissions(role: &Option<String>) -> Vec<String> {
         ],
         _ => vec!["units:read".to_string()],
     }
+}
+
+/// Get action permissions from user role for grammar capability gating.
+fn get_action_permissions(role: &Option<String>) -> Vec<String> {
+    let role_str = role.as_deref().unwrap_or("property_admin");
+    default_permissions_for_role(role_str)
 }
 
 /// Resolve multiple entities in batch, grouped by type.

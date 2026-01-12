@@ -119,6 +119,9 @@ impl UserRole {
     }
 }
 
+/// Session window for "current task stickiness" (30 minutes in seconds).
+const SESSION_WINDOW_SECS: i64 = 1800;
+
 /// User signals for personalized ranking using frecency.
 #[derive(Debug, Clone, Default)]
 pub struct UserSignals {
@@ -128,34 +131,59 @@ pub struct UserSignals {
 
 impl UserSignals {
     /// Calculate frecency score (0.0 - 1.0) using Firefox/VS Code-style time-bucketed decay.
-    ///
-    /// Each access contributes points based on how recent it was:
-    /// - Last 4 hours: 100 points base
-    /// - Last 24 hours: 70 points base
-    /// - Last week: 50 points base
-    /// - Last month: 30 points base
-    /// - Older: 10 points base
-    ///
-    /// Within each bucket, points decay exponentially with a 1-week half-life.
-    /// Multiple accesses compound, rewarding both recency and frequency.
     pub fn frecency_score(&self, entity_id: &str, entity_type: &str) -> f64 {
+        self.frecency_score_with_session(entity_id, entity_type, None)
+    }
+
+    /// Calculate frecency with session multiplier.
+    ///
+    /// If `session_start_secs_ago` is provided and the entity was accessed within
+    /// the session window, we short-circuit the decay by treating those accesses
+    /// as happening "right now" (seconds_ago = 0).
+    ///
+    /// This ensures "what I'm working on now" always beats "what I did yesterday."
+    pub fn frecency_score_with_session(
+        &self,
+        entity_id: &str,
+        entity_type: &str,
+        session_start_secs_ago: Option<i64>,
+    ) -> f64 {
         let key = format!("{}:{}", entity_type, entity_id);
 
         match self.access_history.get(&key) {
             None => 0.0,
             Some(times) if times.is_empty() => 0.0,
-            Some(times) => calculate_frecency(times),
+            Some(times) => calculate_frecency_with_session(times, session_start_secs_ago),
         }
+    }
+
+    /// Check if entity was accessed within the current session window.
+    pub fn was_accessed_in_session(&self, entity_id: &str, entity_type: &str) -> bool {
+        let key = format!("{}:{}", entity_type, entity_id);
+        self.access_history
+            .get(&key)
+            .map(|times| times.iter().any(|&t| t < SESSION_WINDOW_SECS))
+            .unwrap_or(false)
     }
 }
 
-/// Calculate frecency score from access timestamps.
-/// Returns a normalized score between 0.0 and 1.0.
-fn calculate_frecency(access_times: &[i64]) -> f64 {
+/// Calculate frecency score with optional session boost.
+fn calculate_frecency_with_session(
+    access_times: &[i64],
+    session_start_secs_ago: Option<i64>,
+) -> f64 {
+    let session_window = session_start_secs_ago.unwrap_or(SESSION_WINDOW_SECS);
     let mut score = 0.0;
 
     for &seconds_ago in access_times {
-        let hours = seconds_ago as f64 / 3600.0;
+        // Session multiplier: if accessed within session, short-circuit decay
+        let effective_seconds = if seconds_ago < session_window {
+            0 // Treat as "just now" - maximum freshness
+        } else {
+            seconds_ago
+        };
+
+        let hours = effective_seconds as f64 / 3600.0;
 
         let base_points = match hours {
             h if h < 4.0 => 100.0,
@@ -171,6 +199,7 @@ fn calculate_frecency(access_times: &[i64]) -> f64 {
 
     (score / 1000.0).min(1.0)
 }
+
 
 /// Property-wide signals for trending items.
 #[derive(Debug, Clone, Default)]
@@ -311,14 +340,14 @@ mod tests {
     #[test]
     fn test_frecency_recent_high_score() {
         let times = vec![60, 120, 180]; // 3 accesses in last 3 minutes
-        let score = calculate_frecency(&times);
+        let score = calculate_frecency_with_session(&times, None);
         assert!(score > 0.25, "Multiple recent accesses should score high: {}", score);
     }
 
     #[test]
     fn test_frecency_old_low_score() {
         let times = vec![604800 * 2]; // 1 access 2 weeks ago
-        let score = calculate_frecency(&times);
+        let score = calculate_frecency_with_session(&times, None);
         assert!(score < 0.05, "Old single access should score low: {}", score);
     }
 
@@ -326,8 +355,8 @@ mod tests {
     fn test_frecency_frequent_beats_single_recent() {
         let frequent = vec![3600, 7200, 10800, 14400]; // 4 accesses in last 4 hours
         let single = vec![60]; // 1 access 1 minute ago
-        let freq_score = calculate_frecency(&frequent);
-        let single_score = calculate_frecency(&single);
+        let freq_score = calculate_frecency_with_session(&frequent, None);
+        let single_score = calculate_frecency_with_session(&single, None);
         assert!(
             freq_score > single_score,
             "Frequent recent accesses ({}) should beat single recent access ({})",
@@ -349,5 +378,77 @@ mod tests {
 
         assert!(recent_score > old_score, "Recent accesses should score higher");
         assert!(recent_score > 0.2, "Recent accesses should have meaningful score");
+    }
+
+    #[test]
+    fn test_session_multiplier_short_circuits_decay() {
+        // Item accessed 20 minutes ago (within 30-min session window)
+        let session_item = vec![1200];
+        // Item accessed 2 hours ago (outside session window)
+        let old_item = vec![7200];
+
+        // Without session boost, older item might score similarly due to bucket
+        let session_score = calculate_frecency_with_session(&session_item, Some(1800));
+        let old_score = calculate_frecency_with_session(&old_item, Some(1800));
+
+        // Session item should be treated as "just now" (decay = 1.0)
+        // Old item decays normally
+        assert!(
+            session_score > old_score,
+            "Session item ({}) should dominate old item ({})",
+            session_score,
+            old_score
+        );
+    }
+
+    #[test]
+    fn test_session_item_gets_boost() {
+        // Same item accessed 10 minutes ago
+        let recent_access = vec![600];
+
+        // With session boost (treat as "just now")
+        let with_session = calculate_frecency_with_session(&recent_access, Some(1800));
+        // Without session boost (normal decay)
+        let without_session = calculate_frecency_with_session(&recent_access, Some(0));
+
+        // Session boost should increase score
+        assert!(
+            with_session > without_session,
+            "Session boost ({}) should increase score vs no boost ({})",
+            with_session,
+            without_session
+        );
+    }
+
+    #[test]
+    fn test_session_frequent_beats_historical() {
+        // Current session: 3 accesses in last 15 minutes
+        let session_frequent = vec![300, 600, 900];
+        // Historical: 5 accesses yesterday (outside session)
+        let historical = vec![86400, 86500, 86600, 86700, 86800];
+
+        let session_score = calculate_frecency_with_session(&session_frequent, Some(1800));
+        let historical_score = calculate_frecency_with_session(&historical, Some(1800));
+
+        // Frequent session activity beats yesterday's activity
+        assert!(
+            session_score > historical_score,
+            "Frequent session items ({}) should beat historical ({})",
+            session_score,
+            historical_score
+        );
+    }
+
+    #[test]
+    fn test_was_accessed_in_session() {
+        let mut access_history = HashMap::new();
+        access_history.insert("unit:recent".to_string(), vec![600]); // 10 min ago
+        access_history.insert("unit:old".to_string(), vec![7200]); // 2 hours ago
+
+        let signals = UserSignals { access_history };
+
+        assert!(signals.was_accessed_in_session("recent", "unit"));
+        assert!(!signals.was_accessed_in_session("old", "unit"));
+        assert!(!signals.was_accessed_in_session("nonexistent", "unit"));
     }
 }

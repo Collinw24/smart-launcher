@@ -38,6 +38,7 @@ use crm_core::{
 
 pub mod adaptive;
 pub mod cache;
+pub mod capabilities;
 pub mod commands;
 pub mod context;
 pub mod error;
