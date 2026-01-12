@@ -26,6 +26,7 @@
 //! - Temporal (5%): Time-of-day patterns
 
 use async_trait::async_trait;
+use axum::extract::FromRef;
 use axum::{routing::{get, post}, Router};
 use sqlx::PgPool;
 use std::sync::Arc;
@@ -59,6 +60,25 @@ pub fn create_search_registry() -> SearchRegistry {
     registry.register(Arc::new(ParkingSearchProvider::new()));
     registry.register(Arc::new(LeasingSearchProvider::new()));
     registry
+}
+
+/// Combined state for launcher handlers (pool + cache for adaptive learning).
+#[derive(Clone)]
+pub struct LauncherState {
+    pub pool: PgPool,
+    pub cache: cache::Cache,
+}
+
+impl FromRef<LauncherState> for PgPool {
+    fn from_ref(state: &LauncherState) -> Self {
+        state.pool.clone()
+    }
+}
+
+impl FromRef<LauncherState> for cache::Cache {
+    fn from_ref(state: &LauncherState) -> Self {
+        state.cache.clone()
+    }
 }
 
 /// The Smart Launcher module.
@@ -182,7 +202,10 @@ impl Module for LauncherModule {
     // =========================================================================
 
     fn api_router(&self, pool: PgPool) -> Router {
-        router().with_state(pool)
+        let redis_url = std::env::var("REDIS_URL").ok();
+        let cache = futures::executor::block_on(cache::Cache::new(redis_url.as_deref()));
+        let state = LauncherState { pool, cache };
+        router().with_state(state)
     }
 
     // =========================================================================
@@ -255,8 +278,8 @@ impl Module for LauncherModule {
 }
 
 /// Create the launcher module router.
-/// Returns a router that requires state containing PgPool (use with FromRef).
-pub fn router() -> Router<PgPool> {
+/// Returns a router that requires LauncherState (pool + cache for adaptive learning).
+pub fn router() -> Router<LauncherState> {
     Router::new()
         .route("/search", get(handlers::search))
         .route("/suggestions", get(handlers::suggestions))

@@ -12,6 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
+    adaptive::feedback::FeedbackProcessor,
     capabilities::{check_action_permission, default_permissions_for_role},
     commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
     create_search_registry,
@@ -19,6 +20,7 @@ use crate::{
     grammar::{parse_query, ParsedQuery},
     search::{apply_ranking, ActionContext, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
+    LauncherState,
 };
 
 // =============================================================================
@@ -127,11 +129,11 @@ pub struct ParamSuggestResponse {
 
 /// Search across all entity types.
 pub async fn search(
-    State(pool): State<PgPool>,
+    State(state): State<LauncherState>,
     Extension(user): Extension<CurrentUser>,
     Query(params): Query<SearchParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
-    require_property_access(&pool, &user, &params.property_id).await?;
+    require_property_access(&state.pool, &user, &params.property_id).await?;
 
     let start = std::time::Instant::now();
     let query = params.q.trim();
@@ -172,10 +174,10 @@ pub async fn search(
         } => {
             let registry = create_search_registry();
             let mut results = registry
-                .search_all(&pool, &params.property_id, entity, 5)
+                .search_all(&state.pool, &params.property_id, entity, 5)
                 .await;
 
-            let personalized = apply_ranking_if_user(&pool, &params, &mut results).await;
+            let personalized = apply_ranking_if_user(&state.pool, &params, &mut results).await;
             results.truncate(5);
 
             // Capability gate: only return action_context if user has permission
@@ -237,10 +239,10 @@ pub async fn search(
         ParsedQuery::Entity { ref identifier } | ParsedQuery::Search { text: ref identifier } => {
             let registry = create_search_registry();
             let mut results = registry
-                .search_all(&pool, &params.property_id, identifier, params.limit)
+                .search_all(&state.pool, &params.property_id, identifier, params.limit)
                 .await;
 
-            let personalized = apply_ranking_if_user(&pool, &params, &mut results).await;
+            let personalized = apply_ranking_if_user(&state.pool, &params, &mut results).await;
             results.truncate(params.limit as usize);
 
             let user_permissions = get_user_permissions(&params.user_role);
@@ -297,20 +299,20 @@ async fn apply_ranking_if_user(
 
 /// Get zero-state suggestions (recent items, suggested items).
 pub async fn suggestions(
-    State(pool): State<PgPool>,
+    State(state): State<LauncherState>,
     Extension(user): Extension<CurrentUser>,
     Query(params): Query<SuggestionsParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &params.property_id).await?;
+    require_property_access(&state.pool, &user, &params.property_id).await?;
 
     let suggested = Vec::new();
 
     // Load recent items - batched to avoid N+1 queries
     let recent = if let Some(user_id) = params.user_id {
         let recent_items =
-            crate::signals::get_recent_items(&pool, user_id, &params.property_id, 5).await?;
-        resolve_entities_batch(&pool, &params.property_id, recent_items).await
+            crate::signals::get_recent_items(&state.pool, user_id, &params.property_id, 5).await?;
+        resolve_entities_batch(&state.pool, &params.property_id, recent_items).await
     } else {
         vec![]
     };
@@ -327,15 +329,16 @@ pub async fn suggestions(
 
 /// Record a selection from search results (for learning).
 pub async fn select(
-    State(pool): State<PgPool>,
+    State(state): State<LauncherState>,
     Extension(user): Extension<CurrentUser>,
     Json(req): Json<SelectRequest>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &req.property_id).await?;
+    require_property_access(&state.pool, &user, &req.property_id).await?;
 
+    // Record to Postgres for frecency scoring
     record_selection(
-        &pool,
+        &state.pool,
         req.user_id,
         &req.property_id,
         &req.query,
@@ -346,7 +349,7 @@ pub async fn select(
 
     // Also record as an access
     record_access(
-        &pool,
+        &state.pool,
         req.user_id,
         &req.property_id,
         &req.selected_type,
@@ -355,20 +358,34 @@ pub async fn select(
     )
     .await?;
 
+    // Emit Redis signals for adaptive learning (async, fire-and-forget)
+    let processor = FeedbackProcessor::new(state.cache.clone());
+    let user_id_str = req.user_id.to_string();
+
+    // Boost the selected type in user's type bias
+    processor
+        .on_selection(&user_id_str, &req.selected_type, &[])
+        .await;
+
+    // Bump trending score for this entity in the property
+    let entity_key = format!("{}:{}", req.selected_type, req.selected_id);
+    processor.bump_trending(&req.property_id, &entity_key).await;
+
     Ok((StatusCode::OK, Json(serde_json::json!({"status": "ok"}))))
 }
 
 /// Record an entity access (page view, edit, etc).
 pub async fn access(
-    State(pool): State<PgPool>,
+    State(state): State<LauncherState>,
     Extension(user): Extension<CurrentUser>,
     Json(req): Json<AccessRequest>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &req.property_id).await?;
+    require_property_access(&state.pool, &user, &req.property_id).await?;
 
+    // Record to Postgres
     record_access(
-        &pool,
+        &state.pool,
         req.user_id,
         &req.property_id,
         &req.entity_type,
@@ -377,13 +394,26 @@ pub async fn access(
     )
     .await?;
 
+    // Emit Redis signals for adaptive learning
+    let processor = FeedbackProcessor::new(state.cache.clone());
+    let user_id_str = req.user_id.to_string();
+
+    // Boost the accessed type in user's type bias
+    processor
+        .on_selection(&user_id_str, &req.entity_type, &[])
+        .await;
+
+    // Bump trending score for this entity
+    let entity_key = format!("{}:{}", req.entity_type, req.entity_id);
+    processor.bump_trending(&req.property_id, &entity_key).await;
+
     Ok((StatusCode::OK, Json(serde_json::json!({"status": "ok"}))))
 }
 
 /// POST /api/launcher/cleanup - Clean up old launcher data.
 /// Admin-only endpoint to prune historical search and access data.
 pub async fn cleanup(
-    State(pool): State<PgPool>,
+    State(state): State<LauncherState>,
     Extension(user): Extension<CurrentUser>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Only super admins can run cleanup
@@ -394,7 +424,7 @@ pub async fn cleanup(
     // Retain 90 days of data
     let retention_days = 90;
     let (searches_deleted, accesses_deleted) =
-        crate::signals::cleanup_old_data(&pool, retention_days).await
+        crate::signals::cleanup_old_data(&state.pool, retention_days).await
             .map_err(LauncherError::Database)?;
 
     tracing::info!(
@@ -413,21 +443,21 @@ pub async fn cleanup(
 /// GET /api/launcher/suggest-params - Suggest values for command parameters.
 /// Used for autocomplete when entering parameterized commands.
 pub async fn suggest_params(
-    State(pool): State<PgPool>,
+    State(state): State<LauncherState>,
     Extension(user): Extension<CurrentUser>,
     Query(params): Query<ParamSuggestParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
-    require_property_access(&pool, &user, &params.property_id).await?;
+    require_property_access(&state.pool, &user, &params.property_id).await?;
 
     let query = params.query.trim().to_lowercase();
     let limit = params.limit.min(20);
 
     let suggestions = match params.param_type.to_lowercase().as_str() {
-        "unit" => suggest_units(&pool, &params.property_id, &query, limit).await,
-        "person" | "resident" => suggest_persons(&pool, &params.property_id, &query, limit).await,
-        "vehicle" => suggest_vehicles(&pool, &params.property_id, &query, limit).await,
-        "pass" => suggest_passes(&pool, &params.property_id, &query, limit).await,
-        "prospect" => suggest_prospects(&pool, &params.property_id, &query, limit).await,
+        "unit" => suggest_units(&state.pool, &params.property_id, &query, limit).await,
+        "person" | "resident" => suggest_persons(&state.pool, &params.property_id, &query, limit).await,
+        "vehicle" => suggest_vehicles(&state.pool, &params.property_id, &query, limit).await,
+        "pass" => suggest_passes(&state.pool, &params.property_id, &query, limit).await,
+        "prospect" => suggest_prospects(&state.pool, &params.property_id, &query, limit).await,
         _ => vec![],
     };
 
