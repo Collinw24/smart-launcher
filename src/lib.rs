@@ -161,16 +161,7 @@ impl Module for LauncherModule {
     // =========================================================================
 
     fn api_router(&self, pool: PgPool) -> Router {
-        Router::new()
-            // Search entities
-            .route("/search", get(handlers::search))
-            // Zero-state suggestions
-            .route("/suggestions", get(handlers::suggestions))
-            // Record search selection (for learning)
-            .route("/select", post(handlers::select))
-            // Record entity access (for learning)
-            .route("/access", post(handlers::access))
-            .with_state(pool)
+        router().with_state(pool)
     }
 
     // =========================================================================
@@ -211,6 +202,11 @@ impl Module for LauncherModule {
 }
 
 /// Create the launcher module router.
-pub fn router(pool: PgPool) -> Router {
-    LauncherModule.api_router(pool)
+/// Returns a router that requires state containing PgPool (use with FromRef).
+pub fn router() -> Router<PgPool> {
+    Router::new()
+        .route("/search", get(handlers::search))
+        .route("/suggestions", get(handlers::suggestions))
+        .route("/select", post(handlers::select))
+        .route("/access", post(handlers::access))
 }
