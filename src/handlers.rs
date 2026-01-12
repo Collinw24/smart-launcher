@@ -107,6 +107,15 @@ fn default_param_limit() -> i32 {
     8
 }
 
+#[derive(Debug, Deserialize)]
+pub struct CommandExecutionRequest {
+    pub command_id: String,
+    pub property_id: String,
+    pub user_id: Uuid,
+    #[serde(default)]
+    pub params: Option<serde_json::Value>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct ParamSuggestion {
     pub value: String,
@@ -438,6 +447,50 @@ pub async fn cleanup(
         "accesses_deleted": accesses_deleted,
         "retention_days": retention_days
     }))))
+}
+
+/// POST /api/launcher/command-executed - Record command execution for learning.
+/// Tracks which commands users run to improve suggestions.
+pub async fn command_executed(
+    State(state): State<LauncherState>,
+    Extension(user): Extension<CurrentUser>,
+    Json(req): Json<CommandExecutionRequest>,
+) -> Result<impl IntoResponse, LauncherError> {
+    // Verify user has access to this property
+    require_property_access(&state.pool, &user, &req.property_id).await?;
+
+    // Record to Postgres as a command access
+    record_access(
+        &state.pool,
+        req.user_id,
+        &req.property_id,
+        "command",
+        &req.command_id,
+        "execution",
+    )
+    .await?;
+
+    // Emit Redis signals for adaptive learning
+    let processor = FeedbackProcessor::new(state.cache.clone());
+    let user_id_str = req.user_id.to_string();
+
+    // Boost command type in user's type bias
+    processor
+        .on_selection(&user_id_str, "command", &[])
+        .await;
+
+    // Bump trending score for this command
+    let entity_key = format!("command:{}", req.command_id);
+    processor.bump_trending(&req.property_id, &entity_key).await;
+
+    tracing::debug!(
+        command_id = %req.command_id,
+        user_id = %req.user_id,
+        property_id = %req.property_id,
+        "Command execution recorded"
+    );
+
+    Ok((StatusCode::OK, Json(serde_json::json!({"status": "ok"}))))
 }
 
 /// GET /api/launcher/suggest-params - Suggest values for command parameters.

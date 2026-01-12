@@ -287,6 +287,7 @@ pub fn router() -> Router<LauncherState> {
         .route("/suggest-params", get(handlers::suggest_params))
         .route("/select", post(handlers::select))
         .route("/access", post(handlers::access))
+        .route("/command-executed", post(handlers::command_executed))
         .route("/cleanup", post(handlers::cleanup))
         .route("/ws", get(prefetch::ws_handler))
 }
