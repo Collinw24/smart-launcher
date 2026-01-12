@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
-    commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand, LauncherEntityRefType},
+    commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
     error::LauncherError,
     search::{apply_ranking, search_all, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
@@ -329,6 +329,213 @@ pub async fn cleanup(
         "accesses_deleted": accesses_deleted,
         "retention_days": retention_days
     }))))
+}
+
+/// GET /api/launcher/suggest-params - Suggest values for command parameters.
+/// Used for autocomplete when entering parameterized commands.
+pub async fn suggest_params(
+    State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
+    Query(params): Query<ParamSuggestParams>,
+) -> Result<impl IntoResponse, LauncherError> {
+    require_property_access(&pool, &user, &params.property_id).await?;
+
+    let query = params.query.trim().to_lowercase();
+    let limit = params.limit.min(20);
+
+    let suggestions = match params.param_type.to_lowercase().as_str() {
+        "unit" => suggest_units(&pool, &params.property_id, &query, limit).await,
+        "person" | "resident" => suggest_persons(&pool, &params.property_id, &query, limit).await,
+        "vehicle" => suggest_vehicles(&pool, &params.property_id, &query, limit).await,
+        "pass" => suggest_passes(&pool, &params.property_id, &query, limit).await,
+        "prospect" => suggest_prospects(&pool, &params.property_id, &query, limit).await,
+        _ => vec![],
+    };
+
+    Ok(Json(ParamSuggestResponse { suggestions }))
+}
+
+async fn suggest_units(pool: &PgPool, property_id: &str, query: &str, limit: i32) -> Vec<ParamSuggestion> {
+    sqlx::query_as::<_, (String, String, Option<i64>)>(
+        r#"
+        SELECT u.id, u.label,
+            (SELECT COUNT(*) FROM residents r WHERE r.unit_id = u.id AND r.status = 'current')
+        FROM units u
+        WHERE u.property_id = $1
+          AND (LOWER(u.label) LIKE $2 OR LOWER(u.label) LIKE $3)
+        ORDER BY
+            CASE WHEN LOWER(u.label) = $4 THEN 0
+                 WHEN LOWER(u.label) LIKE $3 THEN 1
+                 ELSE 2 END,
+            u.label
+        LIMIT $5
+        "#,
+    )
+    .bind(property_id)
+    .bind(format!("%{}%", query))
+    .bind(format!("{}%", query))
+    .bind(query)
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .enumerate()
+    .map(|(i, row)| ParamSuggestion {
+        value: row.0,
+        label: format!("Unit {}", row.1),
+        subtitle: row.2.map(|c| if c == 1 { "1 resident".to_string() } else { format!("{} residents", c) }),
+        icon: Some("home".to_string()),
+        score: 1.0 - (i as f64 * 0.1),
+    })
+    .collect()
+}
+
+async fn suggest_persons(pool: &PgPool, property_id: &str, query: &str, limit: i32) -> Vec<ParamSuggestion> {
+    sqlx::query_as::<_, (String, String, String, Option<String>)>(
+        r#"
+        SELECT p.id, p.first_name, p.last_name, u.label
+        FROM persons p
+        LEFT JOIN residents r ON r.person_id = p.id AND r.status = 'current'
+        LEFT JOIN units u ON r.unit_id = u.id
+        WHERE p.property_id = $1
+          AND (LOWER(p.first_name) LIKE $2
+               OR LOWER(p.last_name) LIKE $2
+               OR LOWER(p.first_name || ' ' || p.last_name) LIKE $2)
+        ORDER BY
+            CASE WHEN LOWER(p.first_name) LIKE $3 OR LOWER(p.last_name) LIKE $3 THEN 0 ELSE 1 END,
+            p.last_name, p.first_name
+        LIMIT $4
+        "#,
+    )
+    .bind(property_id)
+    .bind(format!("%{}%", query))
+    .bind(format!("{}%", query))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .enumerate()
+    .map(|(i, row)| ParamSuggestion {
+        value: row.0,
+        label: format!("{} {}", row.1, row.2),
+        subtitle: row.3.map(|u| format!("Unit {}", u)),
+        icon: Some("user".to_string()),
+        score: 1.0 - (i as f64 * 0.1),
+    })
+    .collect()
+}
+
+async fn suggest_vehicles(pool: &PgPool, property_id: &str, query: &str, limit: i32) -> Vec<ParamSuggestion> {
+    sqlx::query_as::<_, (String, String, Option<String>, Option<String>, Option<String>)>(
+        r#"
+        SELECT v.id, v.plate, v.make, v.model,
+            (SELECT p.first_name || ' ' || p.last_name FROM persons p WHERE p.id = v.person_id)
+        FROM parking_vehicles v
+        WHERE v.property_id = $1
+          AND (LOWER(v.plate) LIKE $2
+               OR LOWER(COALESCE(v.make, '')) LIKE $2
+               OR LOWER(COALESCE(v.model, '')) LIKE $2)
+        ORDER BY
+            CASE WHEN LOWER(v.plate) LIKE $3 THEN 0 ELSE 1 END,
+            v.plate
+        LIMIT $4
+        "#,
+    )
+    .bind(property_id)
+    .bind(format!("%{}%", query))
+    .bind(format!("{}%", query))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .enumerate()
+    .map(|(i, row)| {
+        let desc = match (row.2.as_ref(), row.3.as_ref()) {
+            (Some(make), Some(model)) => Some(format!("{} {}", make, model)),
+            (Some(make), None) => Some(make.clone()),
+            _ => row.4.clone(),
+        };
+        ParamSuggestion {
+            value: row.0,
+            label: row.1.to_uppercase(),
+            subtitle: desc,
+            icon: Some("car".to_string()),
+            score: 1.0 - (i as f64 * 0.1),
+        }
+    })
+    .collect()
+}
+
+async fn suggest_passes(pool: &PgPool, property_id: &str, query: &str, limit: i32) -> Vec<ParamSuggestion> {
+    sqlx::query_as::<_, (String, String, String, Option<String>)>(
+        r#"
+        SELECT pp.id, pp.pass_code, pp.category::text, u.label
+        FROM parking_passes pp
+        LEFT JOIN units u ON pp.unit_id = u.id
+        WHERE pp.property_id = $1
+          AND pp.status = 'active'
+          AND (LOWER(pp.pass_code) LIKE $2 OR LOWER(u.label) LIKE $2)
+        ORDER BY
+            CASE WHEN LOWER(pp.pass_code) LIKE $3 THEN 0 ELSE 1 END,
+            pp.created_at DESC
+        LIMIT $4
+        "#,
+    )
+    .bind(property_id)
+    .bind(format!("%{}%", query))
+    .bind(format!("{}%", query))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .enumerate()
+    .map(|(i, row)| ParamSuggestion {
+        value: row.0,
+        label: format!("Pass {}", row.1),
+        subtitle: row.3.map(|u| format!("{} - Unit {}", row.2, u)),
+        icon: Some("ticket".to_string()),
+        score: 1.0 - (i as f64 * 0.1),
+    })
+    .collect()
+}
+
+async fn suggest_prospects(pool: &PgPool, property_id: &str, query: &str, limit: i32) -> Vec<ParamSuggestion> {
+    sqlx::query_as::<_, (String, String, String, Option<String>, String)>(
+        r#"
+        SELECT pr.id, pr.first_name, pr.last_name, pr.email, pr.status::text
+        FROM prospects pr
+        WHERE pr.property_id = $1
+          AND (LOWER(pr.first_name) LIKE $2
+               OR LOWER(pr.last_name) LIKE $2
+               OR LOWER(pr.first_name || ' ' || pr.last_name) LIKE $2
+               OR LOWER(COALESCE(pr.email, '')) LIKE $2)
+        ORDER BY
+            CASE WHEN LOWER(pr.first_name) LIKE $3 OR LOWER(pr.last_name) LIKE $3 THEN 0 ELSE 1 END,
+            pr.created_at DESC
+        LIMIT $4
+        "#,
+    )
+    .bind(property_id)
+    .bind(format!("%{}%", query))
+    .bind(format!("{}%", query))
+    .bind(limit)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .enumerate()
+    .map(|(i, row)| ParamSuggestion {
+        value: row.0,
+        label: format!("{} {}", row.1, row.2),
+        subtitle: row.3.or_else(|| Some(row.4.clone())),
+        icon: Some("user-plus".to_string()),
+        score: 1.0 - (i as f64 * 0.1),
+    })
+    .collect()
 }
 
 // =============================================================================

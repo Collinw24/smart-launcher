@@ -209,6 +209,7 @@ pub fn router() -> Router<PgPool> {
     Router::new()
         .route("/search", get(handlers::search))
         .route("/suggestions", get(handlers::suggestions))
+        .route("/suggest-params", get(handlers::suggest_params))
         .route("/select", post(handlers::select))
         .route("/access", post(handlers::access))
         .route("/cleanup", post(handlers::cleanup))
