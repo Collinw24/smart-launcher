@@ -1,13 +1,14 @@
 //! Smart ranking algorithm for search results.
 //!
 //! Combines multiple signals to rank results by relevance:
-//! - Recency: Items the user accessed recently
-//! - Frequency: Items the user accesses often
+//! - Frecency: Firefox/VS Code-style combined recency+frequency
 //! - Trending: Items popular across the property
 //! - Role relevance: Items matching user's role
 //! - Text match quality: How well the query matches
 //! - Session context: What the user is currently working on
 //! - Temporal patterns: Time-of-day, day-of-week relevance
+
+use std::collections::HashMap;
 
 use super::models::{EntityType, MatchType, SearchResult};
 use crate::context::{SessionContext, TemporalContext, get_temporal_entity_boost};
@@ -15,8 +16,7 @@ use crate::context::{SessionContext, TemporalContext, get_temporal_entity_boost}
 /// Ranking weights for different signals.
 #[derive(Debug, Clone, Copy)]
 pub struct RankingWeights {
-    pub recency: f64,
-    pub frequency: f64,
+    pub frecency: f64,
     pub trending: f64,
     pub role_relevance: f64,
     pub text_match: f64,
@@ -27,8 +27,7 @@ pub struct RankingWeights {
 impl Default for RankingWeights {
     fn default() -> Self {
         Self {
-            recency: 0.25,
-            frequency: 0.15,
+            frecency: 0.40,
             trending: 0.08,
             role_relevance: 0.12,
             text_match: 0.25,
@@ -120,39 +119,57 @@ impl UserRole {
     }
 }
 
-/// User signals for personalized ranking.
+/// User signals for personalized ranking using frecency.
 #[derive(Debug, Clone, Default)]
 pub struct UserSignals {
-    /// Recent entity accesses: (entity_id, entity_type, seconds_ago)
-    pub recent_accesses: Vec<(String, String, i64)>,
-    /// Frequency counts: (entity_id, entity_type, count)
-    pub frequency_counts: Vec<(String, String, i64)>,
+    /// Access timestamps per entity, keyed by "entity_type:entity_id"
+    pub access_history: HashMap<String, Vec<i64>>,
 }
 
 impl UserSignals {
-    /// Calculate recency score for an entity (0.0 - 1.0).
-    /// More recent = higher score, with exponential decay.
-    pub fn recency_score(&self, entity_id: &str, entity_type: &str) -> f64 {
-        self.recent_accesses
-            .iter()
-            .find(|(id, et, _)| id == entity_id && et == entity_type)
-            .map(|(_, _, seconds_ago)| {
-                // Exponential decay: half-life of 24 hours
-                let hours = *seconds_ago as f64 / 3600.0;
-                (-hours / 24.0_f64.ln()).exp()
-            })
-            .unwrap_or(0.0)
+    /// Calculate frecency score (0.0 - 1.0) using Firefox/VS Code-style time-bucketed decay.
+    ///
+    /// Each access contributes points based on how recent it was:
+    /// - Last 4 hours: 100 points base
+    /// - Last 24 hours: 70 points base
+    /// - Last week: 50 points base
+    /// - Last month: 30 points base
+    /// - Older: 10 points base
+    ///
+    /// Within each bucket, points decay exponentially with a 1-week half-life.
+    /// Multiple accesses compound, rewarding both recency and frequency.
+    pub fn frecency_score(&self, entity_id: &str, entity_type: &str) -> f64 {
+        let key = format!("{}:{}", entity_type, entity_id);
+
+        match self.access_history.get(&key) {
+            None => 0.0,
+            Some(times) if times.is_empty() => 0.0,
+            Some(times) => calculate_frecency(times),
+        }
+    }
+}
+
+/// Calculate frecency score from access timestamps.
+/// Returns a normalized score between 0.0 and 1.0.
+fn calculate_frecency(access_times: &[i64]) -> f64 {
+    let mut score = 0.0;
+
+    for &seconds_ago in access_times {
+        let hours = seconds_ago as f64 / 3600.0;
+
+        let base_points = match hours {
+            h if h < 4.0 => 100.0,
+            h if h < 24.0 => 70.0,
+            h if h < 168.0 => 50.0,
+            h if h < 720.0 => 30.0,
+            _ => 10.0,
+        };
+
+        let decay = (-hours / 168.0).exp();
+        score += base_points * decay;
     }
 
-    /// Calculate frequency score for an entity (0.0 - 1.0).
-    /// Capped at 10 accesses = 1.0.
-    pub fn frequency_score(&self, entity_id: &str, entity_type: &str) -> f64 {
-        self.frequency_counts
-            .iter()
-            .find(|(id, et, _)| id == entity_id && et == entity_type)
-            .map(|(_, _, count)| (*count as f64 / 10.0).min(1.0))
-            .unwrap_or(0.0)
-    }
+    (score / 1000.0).min(1.0)
 }
 
 /// Property-wide signals for trending items.
@@ -188,13 +205,10 @@ pub fn apply_ranking(
     for result in results.iter_mut() {
         let entity_type_str = result.entity_type.as_str();
 
-        // Calculate individual scores
-        let recency = user_signals.recency_score(&result.id, entity_type_str);
-        let frequency = user_signals.frequency_score(&result.id, entity_type_str);
+        let frecency = user_signals.frecency_score(&result.id, entity_type_str);
         let trending = property_signals.trending_score(&result.id, entity_type_str);
         let role_boost = user_role.entity_boost(result.entity_type);
 
-        // Text match score from the match reason
         let text_match = match result.match_reason.as_deref() {
             Some("exact") => MatchType::Exact.base_score(),
             Some("prefix") => MatchType::Prefix.base_score(),
@@ -203,22 +217,16 @@ pub fn apply_ranking(
             _ => 0.5,
         };
 
-        // Temporal boost based on time of day/week/month
         let temporal = get_temporal_entity_boost(result.entity_type, &temporal_ctx, Some(role_str));
 
-        // Combine with weights (session context handled separately when available)
-        result.score = weights.recency * recency
-            + weights.frequency * frequency
+        result.score = weights.frecency * frecency
             + weights.trending * trending
             + weights.role_relevance * role_boost
             + weights.text_match * text_match
             + weights.temporal * temporal;
 
-        // Update match reason to reflect ranking
-        if recency > 0.5 {
-            result.match_reason = Some("recent".to_string());
-        } else if frequency > 0.5 {
-            result.match_reason = Some("frequent".to_string());
+        if frecency > 0.3 {
+            result.match_reason = Some("frecent".to_string());
         } else if trending > 0.5 {
             result.match_reason = Some("trending".to_string());
         } else if temporal > 0.1 {
@@ -226,7 +234,6 @@ pub fn apply_ranking(
         }
     }
 
-    // Sort by score descending
     results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
 }
 
@@ -245,13 +252,10 @@ pub fn apply_ranking_with_context(
     for result in results.iter_mut() {
         let entity_type_str = result.entity_type.as_str();
 
-        // Calculate individual scores
-        let recency = user_signals.recency_score(&result.id, entity_type_str);
-        let frequency = user_signals.frequency_score(&result.id, entity_type_str);
+        let frecency = user_signals.frecency_score(&result.id, entity_type_str);
         let trending = property_signals.trending_score(&result.id, entity_type_str);
         let role_boost = user_role.entity_boost(result.entity_type);
 
-        // Text match score from the match reason
         let text_match = match result.match_reason.as_deref() {
             Some("exact") => MatchType::Exact.base_score(),
             Some("prefix") => MatchType::Prefix.base_score(),
@@ -260,35 +264,27 @@ pub fn apply_ranking_with_context(
             _ => 0.5,
         };
 
-        // Temporal boost
         let temporal = get_temporal_entity_boost(result.entity_type, &temporal_ctx, Some(role_str));
 
-        // Session context boost
         let session_boost = session
             .map(|s| crate::context::boost_score_by_context(result.entity_type, &result.id, s))
             .unwrap_or(0.0);
 
-        // Combine all signals
-        result.score = weights.recency * recency
-            + weights.frequency * frequency
+        result.score = weights.frecency * frecency
             + weights.trending * trending
             + weights.role_relevance * role_boost
             + weights.text_match * text_match
             + weights.temporal * temporal
             + weights.session_context * session_boost;
 
-        // Update context hint based on what boosted this result
         if session_boost > 0.1 {
             result.context_hint = Some("Related to current task".to_string());
         } else if temporal > 0.1 {
             result.context_hint = Some("Common at this time".to_string());
         }
 
-        // Update match reason to reflect ranking
-        if recency > 0.5 {
-            result.match_reason = Some("recent".to_string());
-        } else if frequency > 0.5 {
-            result.match_reason = Some("frequent".to_string());
+        if frecency > 0.3 {
+            result.match_reason = Some("frecent".to_string());
         } else if session_boost > 0.2 {
             result.match_reason = Some("contextual".to_string());
         } else if trending > 0.5 {
@@ -298,7 +294,6 @@ pub fn apply_ranking_with_context(
         }
     }
 
-    // Sort by score descending
     results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
 }
 
@@ -314,17 +309,45 @@ mod tests {
     }
 
     #[test]
-    fn test_recency_decay() {
-        let id = "test-unit-1".to_string();
-        let signals = UserSignals {
-            recent_accesses: vec![
-                (id.clone(), "unit".to_string(), 0),      // Just now
-                ("test-unit-2".to_string(), "unit".to_string(), 86400), // 24h ago
-            ],
-            frequency_counts: vec![],
-        };
+    fn test_frecency_recent_high_score() {
+        let times = vec![60, 120, 180]; // 3 accesses in last 3 minutes
+        let score = calculate_frecency(&times);
+        assert!(score > 0.25, "Multiple recent accesses should score high: {}", score);
+    }
 
-        let recent_score = signals.recency_score(&id, "unit");
-        assert!(recent_score > 0.9, "Recent item should score high");
+    #[test]
+    fn test_frecency_old_low_score() {
+        let times = vec![604800 * 2]; // 1 access 2 weeks ago
+        let score = calculate_frecency(&times);
+        assert!(score < 0.05, "Old single access should score low: {}", score);
+    }
+
+    #[test]
+    fn test_frecency_frequent_beats_single_recent() {
+        let frequent = vec![3600, 7200, 10800, 14400]; // 4 accesses in last 4 hours
+        let single = vec![60]; // 1 access 1 minute ago
+        let freq_score = calculate_frecency(&frequent);
+        let single_score = calculate_frecency(&single);
+        assert!(
+            freq_score > single_score,
+            "Frequent recent accesses ({}) should beat single recent access ({})",
+            freq_score,
+            single_score
+        );
+    }
+
+    #[test]
+    fn test_frecency_score_via_signals() {
+        let mut access_history = HashMap::new();
+        access_history.insert("unit:test-1".to_string(), vec![60, 120, 180]);
+        access_history.insert("unit:test-2".to_string(), vec![86400 * 7]); // 1 week ago
+
+        let signals = UserSignals { access_history };
+
+        let recent_score = signals.frecency_score("test-1", "unit");
+        let old_score = signals.frecency_score("test-2", "unit");
+
+        assert!(recent_score > old_score, "Recent accesses should score higher");
+        assert!(recent_score > 0.2, "Recent accesses should have meaningful score");
     }
 }

@@ -7,6 +7,7 @@
 //! - Smart ranking based on user behavior, property trends, and role relevance
 //! - Zero-state suggestions (recent items, suggested items)
 //! - Command palette for quick actions
+//! - Action grammar: `"204 /note Leaking faucet"` → entity + action + payload
 //!
 //! ## Architecture
 //!
@@ -17,11 +18,12 @@
 //! - Property-wide trends
 //!
 //! This data powers a ranking algorithm that considers:
-//! - Recency (30%): Items accessed recently score higher
-//! - Frequency (20%): Items accessed often score higher
-//! - Trending (10%): Items popular across the property
-//! - Role relevance (15%): Items matching user's role
+//! - Frecency (40%): Firefox/VS Code-style combined recency+frequency
+//! - Trending (8%): Items popular across the property
+//! - Role relevance (12%): Items matching user's role
 //! - Text match quality (25%): How well the query matches
+//! - Session context (10%): What the user is currently working on
+//! - Temporal (5%): Time-of-day patterns
 
 use async_trait::async_trait;
 use axum::{routing::{get, post}, Router};
@@ -39,6 +41,7 @@ pub mod cache;
 pub mod commands;
 pub mod context;
 pub mod error;
+pub mod grammar;
 pub mod search;
 pub mod settings;
 pub mod signals;

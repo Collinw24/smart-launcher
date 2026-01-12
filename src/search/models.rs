@@ -137,12 +137,24 @@ pub struct SearchMeta {
     pub personalized: bool,
 }
 
+/// Action context when query includes an action (e.g., "204 /note Leaking faucet").
+#[derive(Debug, Serialize)]
+pub struct ActionContext {
+    pub action: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub payload: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target_entity: Option<String>,
+}
+
 /// Full search response.
 #[derive(Debug, Serialize)]
 pub struct SearchResponse {
     pub results: Vec<SearchResult>,
     pub commands: Vec<super::super::commands::LauncherCommand>,
     pub meta: SearchMeta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_context: Option<ActionContext>,
 }
 
 /// Suggestions request parameters.

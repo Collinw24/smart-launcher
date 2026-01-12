@@ -1,53 +1,31 @@
 //! Signal collection for personalized ranking.
 //!
-//! Loads user behavior signals from the database to power smart ranking.
+//! Loads user behavior signals from the database to power frecency-based ranking.
 
 use sqlx::PgPool;
+use std::collections::HashMap;
 use uuid::Uuid;
 
 use crate::search::{PropertySignals, UserSignals};
 
-/// Load user signals for the past 7 days.
+/// Load user signals for frecency calculation.
+/// Returns individual access timestamps (not aggregated) for the past 30 days.
 pub async fn load_user_signals(
     pool: &PgPool,
     user_id: Uuid,
     property_id: &str,
 ) -> Result<UserSignals, sqlx::Error> {
-    // Load recent accesses with time since access
-    let recent = sqlx::query_as::<_, (String, String, i64)>(
+    let rows = sqlx::query_as::<_, (String, String, i64)>(
         r#"
         SELECT
             entity_id,
             entity_type,
-            EXTRACT(EPOCH FROM (NOW() - MAX(created_at)))::bigint as seconds_ago
-        FROM launcher_access_log
-        WHERE user_id = $1
-          AND property_id = $2
-          AND created_at > NOW() - INTERVAL '7 days'
-        GROUP BY entity_id, entity_type
-        ORDER BY seconds_ago ASC
-        LIMIT 100
-        "#,
-    )
-    .bind(user_id)
-    .bind(property_id)
-    .fetch_all(pool)
-    .await?;
-
-    // Load frequency counts
-    let frequency = sqlx::query_as::<_, (String, String, i64)>(
-        r#"
-        SELECT
-            entity_id,
-            entity_type,
-            COUNT(*) as access_count
+            EXTRACT(EPOCH FROM (NOW() - created_at))::bigint as seconds_ago
         FROM launcher_access_log
         WHERE user_id = $1
           AND property_id = $2
           AND created_at > NOW() - INTERVAL '30 days'
-        GROUP BY entity_id, entity_type
-        ORDER BY access_count DESC
-        LIMIT 100
+        ORDER BY entity_id, entity_type, created_at DESC
         "#,
     )
     .bind(user_id)
@@ -55,10 +33,13 @@ pub async fn load_user_signals(
     .fetch_all(pool)
     .await?;
 
-    Ok(UserSignals {
-        recent_accesses: recent,
-        frequency_counts: frequency,
-    })
+    let mut access_history: HashMap<String, Vec<i64>> = HashMap::new();
+    for (entity_id, entity_type, seconds_ago) in rows {
+        let key = format!("{}:{}", entity_type, entity_id);
+        access_history.entry(key).or_default().push(seconds_ago);
+    }
+
+    Ok(UserSignals { access_history })
 }
 
 /// Load property-wide trending signals.

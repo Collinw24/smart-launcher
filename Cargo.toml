@@ -35,3 +35,6 @@ thiserror = "1"
 
 # Redis cache
 redis = { version = "0.27", features = ["tokio-comp", "connection-manager"] }
+
+# Parser combinators for action grammar
+nom = "7"
