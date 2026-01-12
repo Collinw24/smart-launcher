@@ -15,7 +15,8 @@ use crate::{
     commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
     create_search_registry,
     error::LauncherError,
-    search::{apply_ranking, EntityType, RankingWeights, SearchResult, UserRole},
+    grammar::{parse_query, ParsedQuery},
+    search::{apply_ranking, ActionContext, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
 };
 
@@ -44,6 +45,8 @@ pub struct SearchResponse {
     pub results: Vec<SearchResult>,
     pub commands: Vec<LauncherCommand>,
     pub meta: SearchMeta,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action_context: Option<ActionContext>,
 }
 
 #[derive(Debug, Serialize)]
@@ -127,52 +130,133 @@ pub async fn search(
     Extension(user): Extension<CurrentUser>,
     Query(params): Query<SearchParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
-    // Verify user has access to this property
     require_property_access(&pool, &user, &params.property_id).await?;
 
     let start = std::time::Instant::now();
     let query = params.q.trim();
 
-    // Validate query
     if query.is_empty() {
         return Err(LauncherError::InvalidQuery("Query cannot be empty".into()));
     }
 
-    // Check for command mode (starts with ">")
-    if query.starts_with('>') {
-        let command_query = query.trim_start_matches('>').trim();
-        let user_permissions = get_user_permissions(&params.user_role);
-        let all_commands = get_commands(&user_permissions);
-        let filtered = if command_query.is_empty() {
-            all_commands
-        } else {
-            filter_commands(&all_commands, command_query)
-        };
+    let parsed = parse_query(query);
 
-        return Ok(Json(SearchResponse {
-            results: vec![],
-            commands: filtered,
-            meta: SearchMeta {
-                query: query.to_string(),
-                duration_ms: start.elapsed().as_millis() as u64,
-                total: 0,
-                personalized: false,
-            },
-        }));
+    match parsed {
+        ParsedQuery::Command { ref name } => {
+            let user_permissions = get_user_permissions(&params.user_role);
+            let all_commands = get_commands(&user_permissions);
+            let filtered = if name.is_empty() {
+                all_commands
+            } else {
+                filter_commands(&all_commands, name)
+            };
+
+            return Ok(Json(SearchResponse {
+                results: vec![],
+                commands: filtered,
+                meta: SearchMeta {
+                    query: query.to_string(),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    total: 0,
+                    personalized: false,
+                },
+                action_context: None,
+            }));
+        }
+
+        ParsedQuery::EntityAction {
+            ref entity,
+            ref action,
+            ref payload,
+        } => {
+            let registry = create_search_registry();
+            let mut results = registry
+                .search_all(&pool, &params.property_id, entity, 5)
+                .await;
+
+            let personalized = apply_ranking_if_user(&pool, &params, &mut results).await;
+            results.truncate(5);
+
+            let target_entity = results.first().map(|r| r.id.clone());
+            let total = results.len();
+
+            return Ok(Json(SearchResponse {
+                results,
+                commands: vec![],
+                meta: SearchMeta {
+                    query: query.to_string(),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    total,
+                    personalized,
+                },
+                action_context: Some(ActionContext {
+                    action: action.clone(),
+                    payload: payload.clone(),
+                    target_entity,
+                }),
+            }));
+        }
+
+        ParsedQuery::ContextualAction {
+            ref action,
+            ref payload,
+        } => {
+            return Ok(Json(SearchResponse {
+                results: vec![],
+                commands: vec![],
+                meta: SearchMeta {
+                    query: query.to_string(),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    total: 0,
+                    personalized: false,
+                },
+                action_context: Some(ActionContext {
+                    action: action.clone(),
+                    payload: payload.clone(),
+                    target_entity: None,
+                }),
+            }));
+        }
+
+        ParsedQuery::Entity { ref identifier } | ParsedQuery::Search { text: ref identifier } => {
+            let registry = create_search_registry();
+            let mut results = registry
+                .search_all(&pool, &params.property_id, identifier, params.limit)
+                .await;
+
+            let personalized = apply_ranking_if_user(&pool, &params, &mut results).await;
+            results.truncate(params.limit as usize);
+
+            let user_permissions = get_user_permissions(&params.user_role);
+            let commands = filter_commands(&get_commands(&user_permissions), identifier);
+
+            let total = results.len();
+
+            return Ok(Json(SearchResponse {
+                results,
+                commands,
+                meta: SearchMeta {
+                    query: query.to_string(),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                    total,
+                    personalized,
+                },
+                action_context: None,
+            }));
+        }
     }
+}
 
-    // Search using the modular provider registry
-    let registry = create_search_registry();
-    let mut results = registry
-        .search_all(&pool, &params.property_id, query, params.limit)
-        .await;
-
-    // Apply smart ranking if we have user info
-    let personalized = if let Some(user_id) = params.user_id {
-        let user_signals = load_user_signals(&pool, user_id, &params.property_id)
+async fn apply_ranking_if_user(
+    pool: &PgPool,
+    params: &SearchParams,
+    results: &mut Vec<SearchResult>,
+) -> bool {
+    if let Some(user_id) = params.user_id {
+        let user_signals = load_user_signals(pool, user_id, &params.property_id)
             .await
             .unwrap_or_default();
-        let property_signals = load_property_signals(&pool, &params.property_id)
+        let property_signals = load_property_signals(pool, &params.property_id)
             .await
             .unwrap_or_default();
         let role = params
@@ -182,7 +266,7 @@ pub async fn search(
             .unwrap_or(UserRole::PropertyAdmin);
 
         apply_ranking(
-            &mut results,
+            results,
             &user_signals,
             &property_signals,
             role,
@@ -190,30 +274,9 @@ pub async fn search(
         );
         true
     } else {
-        // Sort by text match score only
         results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
         false
-    };
-
-    // Limit results
-    results.truncate(params.limit as usize);
-
-    // Get matching commands
-    let user_permissions = get_user_permissions(&params.user_role);
-    let commands = filter_commands(&get_commands(&user_permissions), query);
-
-    let total = results.len();
-
-    Ok(Json(SearchResponse {
-        results,
-        commands,
-        meta: SearchMeta {
-            query: query.to_string(),
-            duration_ms: start.elapsed().as_millis() as u64,
-            total,
-            personalized,
-        },
-    }))
+    }
 }
 
 /// Get zero-state suggestions (recent items, suggested items).

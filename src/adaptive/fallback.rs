@@ -108,6 +108,9 @@ mod tests {
                 "pass".to_string(),
             ],
             params: vec![],
+            is_contextual: false,
+            is_destructive: false,
+            score: 0.0,
         }
     }
 
