@@ -95,12 +95,7 @@ impl Module for LauncherModule {
     }
 
     fn role_defaults(&self) -> RoleDefaults {
-        RoleDefaults {
-            super_admin: vec!["launcher.search", "launcher.commands"],
-            property_admin: vec!["launcher.search", "launcher.commands"],
-            property_staff: vec!["launcher.search", "launcher.commands"],
-            enforcement: vec!["launcher.search", "launcher.commands"],
-        }
+        RoleDefaults::all(vec!["launcher.search", "launcher.commands"])
     }
 
     // =========================================================================
@@ -138,16 +133,16 @@ impl Module for LauncherModule {
     fn events(&self) -> Vec<EventDefinition> {
         vec![
             EventDefinition {
-                id: "launcher.search",
-                name: "Search Performed",
+                key: "launcher.search",
                 description: "User performed a search",
-                payload_schema: vec![],
+                payload: vec![],
+                timeline_message: None,
             },
             EventDefinition {
-                id: "launcher.select",
-                name: "Result Selected",
+                key: "launcher.select",
                 description: "User selected a search result",
-                payload_schema: vec![],
+                payload: vec![],
+                timeline_message: None,
             },
         ]
     }
@@ -187,8 +182,8 @@ impl Module for LauncherModule {
         vec![]
     }
 
-    async fn run_job(&self, _job_id: &str, _pool: &PgPool) -> Result<JobResult, JobError> {
-        Err(JobError::NotFound)
+    async fn run_job(&self, job_id: &str, _pool: &PgPool) -> Result<JobResult, JobError> {
+        Err(JobError::NotFound(format!("Job '{}' not found in launcher module", job_id)))
     }
 
     // =========================================================================

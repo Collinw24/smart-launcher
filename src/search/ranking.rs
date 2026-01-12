@@ -7,7 +7,7 @@
 //! - Role relevance: Items matching user's role
 //! - Text match quality: How well the query matches
 
-use Uuid;
+use uuid::Uuid;
 
 use super::models::{EntityType, MatchType, SearchResult};
 
