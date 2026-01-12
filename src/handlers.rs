@@ -196,23 +196,16 @@ pub async fn suggestions(
     // Verify user has access to this property
     require_property_access(&pool, &user, &params.property_id.to_string()).await?;
 
-    let mut recent = Vec::new();
     let suggested = Vec::new();
 
-    if let Some(user_id) = params.user_id {
-        // Load recent items from access log
+    // Load recent items - batched to avoid N+1 queries
+    let recent = if let Some(user_id) = params.user_id {
         let recent_items =
             crate::signals::get_recent_items(&pool, user_id, params.property_id, 5).await?;
-
-        // Resolve each to a SearchResult
-        for (entity_id, entity_type) in recent_items {
-            if let Some(result) =
-                resolve_entity(&pool, params.property_id, &entity_type, entity_id).await
-            {
-                recent.push(result);
-            }
-        }
-    }
+        resolve_entities_batch(&pool, params.property_id, recent_items).await
+    } else {
+        vec![]
+    };
 
     let user_permissions = get_user_permissions(&params.user_role);
     let quick_actions = get_quick_actions(&user_permissions);
@@ -317,124 +310,173 @@ fn get_user_permissions(role: &Option<String>) -> Vec<String> {
     }
 }
 
-/// Resolve an entity ID to a SearchResult.
-async fn resolve_entity(
+/// Resolve multiple entities in batch, grouped by type.
+/// This eliminates N+1 queries by fetching all entities of each type in one query.
+async fn resolve_entities_batch(
     pool: &PgPool,
     property_id: Uuid,
-    entity_type: &str,
-    entity_id: Uuid,
-) -> Option<SearchResult> {
-    match entity_type {
-        "unit" => {
-            let row = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<i64>)>(
-                r#"
-                SELECT u.id, u.label, p.name,
-                    (SELECT COUNT(*) FROM residents r WHERE r.unit_id = u.id AND r.status = 'current')
-                FROM units u
-                JOIN properties p ON u.property_id = p.id
-                WHERE u.id = $1 AND u.property_id = $2
-                "#,
-            )
-            .bind(entity_id)
-            .bind(property_id)
-            .fetch_optional(pool)
-            .await
-            .ok()??;
+    items: Vec<(Uuid, String)>,
+) -> Vec<SearchResult> {
+    use std::collections::HashMap;
 
-            Some(SearchResult {
-                id: row.0,
-                entity_type: EntityType::Unit,
-                title: format!("Unit {}", row.1),
-                subtitle: row.2,
-                icon: "home",
-                href: format!("/units/{}", row.0),
-                score: 0.0,
-                match_reason: Some("recent".to_string()),
-            })
-        }
-        "person" => {
-            let row = sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
-                r#"
-                SELECT p.id, p.first_name, p.last_name, u.label
-                FROM persons p
-                LEFT JOIN residents r ON r.person_id = p.id AND r.status = 'current'
-                LEFT JOIN units u ON r.unit_id = u.id
-                WHERE p.id = $1 AND p.property_id = $2
-                "#,
-            )
-            .bind(entity_id)
-            .bind(property_id)
-            .fetch_optional(pool)
-            .await
-            .ok()??;
-
-            Some(SearchResult {
-                id: row.0,
-                entity_type: EntityType::Person,
-                title: format!("{} {}", row.1, row.2),
-                subtitle: row.3.map(|u| format!("Unit {}", u)),
-                icon: "user",
-                href: format!("/people/{}", row.0),
-                score: 0.0,
-                match_reason: Some("recent".to_string()),
-            })
-        }
-        "vehicle" => {
-            let row = sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
-                r#"
-                SELECT v.id, v.plate, v.make, v.model
-                FROM parking_vehicles v
-                WHERE v.id = $1
-                "#,
-            )
-            .bind(entity_id)
-            .fetch_optional(pool)
-            .await
-            .ok()??;
-
-            let subtitle = match (row.2, row.3) {
-                (Some(make), Some(model)) => Some(format!("{} {}", make, model)),
-                (Some(make), None) => Some(make),
-                _ => None,
-            };
-
-            Some(SearchResult {
-                id: row.0,
-                entity_type: EntityType::Vehicle,
-                title: row.1.to_uppercase(),
-                subtitle,
-                icon: "car",
-                href: format!("/parking/vehicles/{}", row.0),
-                score: 0.0,
-                match_reason: Some("recent".to_string()),
-            })
-        }
-        "pass" => {
-            let row = sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
-                r#"
-                SELECT pp.id, pp.pass_code, pp.category::text, u.label
-                FROM parking_passes pp
-                LEFT JOIN units u ON pp.unit_id = u.id
-                WHERE pp.id = $1 AND pp.property_id = $2
-                "#,
-            )
-            .bind(entity_id)
-            .bind(property_id)
-            .fetch_optional(pool)
-            .await
-            .ok()??;
-
-            Some(SearchResult {
-                id: row.0,
-                entity_type: EntityType::Pass,
-                title: format!("Pass {}", row.1),
-                subtitle: row.3.map(|u| format!("{} - Unit {}", row.2, u)),
-                icon: "ticket",
-                href: format!("/parking/passes/{}", row.0),
-                score: 0.0,
-                match_reason: Some("recent".to_string()),
-            })
-        }
-        _ => None,
+    if items.is_empty() {
+        return vec![];
     }
+
+    // Group entity IDs by type
+    let mut by_type: HashMap<String, Vec<Uuid>> = HashMap::new();
+    let mut order: Vec<(Uuid, String)> = Vec::with_capacity(items.len());
+
+    for (id, entity_type) in items {
+        by_type.entry(entity_type.clone()).or_default().push(id);
+        order.push((id, entity_type));
+    }
+
+    // Fetch all entities by type in parallel
+    let (units, persons, vehicles, passes) = tokio::join!(
+        resolve_units_batch(pool, property_id, by_type.get("unit").cloned().unwrap_or_default()),
+        resolve_persons_batch(pool, property_id, by_type.get("person").cloned().unwrap_or_default()),
+        resolve_vehicles_batch(pool, by_type.get("vehicle").cloned().unwrap_or_default()),
+        resolve_passes_batch(pool, property_id, by_type.get("pass").cloned().unwrap_or_default()),
+    );
+
+    // Build lookup map
+    let mut results_map: HashMap<Uuid, SearchResult> = HashMap::new();
+    for r in units { results_map.insert(r.id, r); }
+    for r in persons { results_map.insert(r.id, r); }
+    for r in vehicles { results_map.insert(r.id, r); }
+    for r in passes { results_map.insert(r.id, r); }
+
+    // Return in original order
+    order.into_iter()
+        .filter_map(|(id, _)| results_map.remove(&id))
+        .collect()
 }
+
+async fn resolve_units_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -> Vec<SearchResult> {
+    if ids.is_empty() { return vec![]; }
+
+    sqlx::query_as::<_, (Uuid, String, Option<String>, Option<i64>)>(
+        r#"
+        SELECT u.id, u.label, p.name,
+            (SELECT COUNT(*) FROM residents r WHERE r.unit_id = u.id AND r.status = 'current')
+        FROM units u
+        JOIN properties p ON u.property_id = p.id
+        WHERE u.id = ANY($1) AND u.property_id = $2
+        "#,
+    )
+    .bind(&ids)
+    .bind(property_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|row| SearchResult {
+        id: row.0,
+        entity_type: EntityType::Unit,
+        title: format!("Unit {}", row.1),
+        subtitle: row.2,
+        icon: "home",
+        href: format!("/units/{}", row.0),
+        score: 0.0,
+        match_reason: Some("recent".to_string()),
+    })
+    .collect()
+}
+
+async fn resolve_persons_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -> Vec<SearchResult> {
+    if ids.is_empty() { return vec![]; }
+
+    sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+        r#"
+        SELECT p.id, p.first_name, p.last_name, u.label
+        FROM persons p
+        LEFT JOIN residents r ON r.person_id = p.id AND r.status = 'current'
+        LEFT JOIN units u ON r.unit_id = u.id
+        WHERE p.id = ANY($1) AND p.property_id = $2
+        "#,
+    )
+    .bind(&ids)
+    .bind(property_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|row| SearchResult {
+        id: row.0,
+        entity_type: EntityType::Person,
+        title: format!("{} {}", row.1, row.2),
+        subtitle: row.3.map(|u| format!("Unit {}", u)),
+        icon: "user",
+        href: format!("/people/{}", row.0),
+        score: 0.0,
+        match_reason: Some("recent".to_string()),
+    })
+    .collect()
+}
+
+async fn resolve_vehicles_batch(pool: &PgPool, ids: Vec<Uuid>) -> Vec<SearchResult> {
+    if ids.is_empty() { return vec![]; }
+
+    sqlx::query_as::<_, (Uuid, String, Option<String>, Option<String>)>(
+        r#"
+        SELECT v.id, v.plate, v.make, v.model
+        FROM parking_vehicles v
+        WHERE v.id = ANY($1)
+        "#,
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|row| {
+        let subtitle = match (row.2, row.3) {
+            (Some(make), Some(model)) => Some(format!("{} {}", make, model)),
+            (Some(make), None) => Some(make),
+            _ => None,
+        };
+        SearchResult {
+            id: row.0,
+            entity_type: EntityType::Vehicle,
+            title: row.1.to_uppercase(),
+            subtitle,
+            icon: "car",
+            href: format!("/parking/vehicles/{}", row.0),
+            score: 0.0,
+            match_reason: Some("recent".to_string()),
+        }
+    })
+    .collect()
+}
+
+async fn resolve_passes_batch(pool: &PgPool, property_id: Uuid, ids: Vec<Uuid>) -> Vec<SearchResult> {
+    if ids.is_empty() { return vec![]; }
+
+    sqlx::query_as::<_, (Uuid, String, String, Option<String>)>(
+        r#"
+        SELECT pp.id, pp.pass_code, pp.category::text, u.label
+        FROM parking_passes pp
+        LEFT JOIN units u ON pp.unit_id = u.id
+        WHERE pp.id = ANY($1) AND pp.property_id = $2
+        "#,
+    )
+    .bind(&ids)
+    .bind(property_id)
+    .fetch_all(pool)
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|row| SearchResult {
+        id: row.0,
+        entity_type: EntityType::Pass,
+        title: format!("Pass {}", row.1),
+        subtitle: row.3.map(|u| format!("{} - Unit {}", row.2, u)),
+        icon: "ticket",
+        href: format!("/parking/passes/{}", row.0),
+        score: 0.0,
+        match_reason: Some("recent".to_string()),
+    })
+    .collect()
+}
+
