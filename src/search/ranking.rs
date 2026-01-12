@@ -7,6 +7,8 @@
 //! - Role relevance: Items matching user's role
 //! - Text match quality: How well the query matches
 
+use Uuid;
+
 use super::models::{EntityType, MatchType, SearchResult};
 
 /// Ranking weights for different signals.
@@ -92,15 +94,15 @@ impl UserRole {
 #[derive(Debug, Clone, Default)]
 pub struct UserSignals {
     /// Recent entity accesses: (entity_id, entity_type, seconds_ago)
-    pub recent_accesses: Vec<(uuid::Uuid, String, i64)>,
+    pub recent_accesses: Vec<(Uuid, String, i64)>,
     /// Frequency counts: (entity_id, entity_type, count)
-    pub frequency_counts: Vec<(uuid::Uuid, String, i64)>,
+    pub frequency_counts: Vec<(Uuid, String, i64)>,
 }
 
 impl UserSignals {
     /// Calculate recency score for an entity (0.0 - 1.0).
     /// More recent = higher score, with exponential decay.
-    pub fn recency_score(&self, entity_id: uuid::Uuid, entity_type: &str) -> f64 {
+    pub fn recency_score(&self, entity_id: Uuid, entity_type: &str) -> f64 {
         self.recent_accesses
             .iter()
             .find(|(id, et, _)| *id == entity_id && et == entity_type)
@@ -114,7 +116,7 @@ impl UserSignals {
 
     /// Calculate frequency score for an entity (0.0 - 1.0).
     /// Capped at 10 accesses = 1.0.
-    pub fn frequency_score(&self, entity_id: uuid::Uuid, entity_type: &str) -> f64 {
+    pub fn frequency_score(&self, entity_id: Uuid, entity_type: &str) -> f64 {
         self.frequency_counts
             .iter()
             .find(|(id, et, _)| *id == entity_id && et == entity_type)
@@ -127,13 +129,13 @@ impl UserSignals {
 #[derive(Debug, Clone, Default)]
 pub struct PropertySignals {
     /// Trending items: (entity_id, entity_type, unique_user_count)
-    pub trending: Vec<(uuid::Uuid, String, i64)>,
+    pub trending: Vec<(Uuid, String, i64)>,
 }
 
 impl PropertySignals {
     /// Calculate trending score (0.0 - 1.0).
     /// Capped at 5 unique users = 1.0.
-    pub fn trending_score(&self, entity_id: uuid::Uuid, entity_type: &str) -> f64 {
+    pub fn trending_score(&self, entity_id: Uuid, entity_type: &str) -> f64 {
         self.trending
             .iter()
             .find(|(id, et, _)| *id == entity_id && et == entity_type)
@@ -202,11 +204,11 @@ mod tests {
 
     #[test]
     fn test_recency_decay() {
-        let id = uuid::Uuid::new_v4();
+        let id = Uuid::new_v4();
         let signals = UserSignals {
             recent_accesses: vec![
                 (id, "unit".to_string(), 0),      // Just now
-                (uuid::Uuid::new_v4(), "unit".to_string(), 86400), // 24h ago
+                (Uuid::new_v4(), "unit".to_string(), 86400), // 24h ago
             ],
             frequency_counts: vec![],
         };
