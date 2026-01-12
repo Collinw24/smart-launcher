@@ -43,6 +43,7 @@ pub mod commands;
 pub mod context;
 pub mod error;
 pub mod grammar;
+pub mod prefetch;
 pub mod search;
 pub mod settings;
 pub mod signals;
@@ -263,4 +264,5 @@ pub fn router() -> Router<PgPool> {
         .route("/select", post(handlers::select))
         .route("/access", post(handlers::access))
         .route("/cleanup", post(handlers::cleanup))
+        .route("/ws", get(prefetch::ws_handler))
 }
