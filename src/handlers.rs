@@ -14,10 +14,7 @@ use uuid::Uuid;
 use crate::{
     commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
     error::LauncherError,
-    search::{
-        apply_ranking, search_all, EntityType, PropertySignals, RankingWeights, SearchResult,
-        UserRole, UserSignals,
-    },
+    search::{apply_ranking, search_all, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
 };
 

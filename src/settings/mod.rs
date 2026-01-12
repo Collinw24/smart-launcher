@@ -3,12 +3,12 @@
 //! Provides searchable settings that can be discovered via the launcher.
 //! Settings are defined statically and matched against user queries.
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::search::{EntityType, SearchResult};
 
 /// A searchable setting for the launcher.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct SearchableSetting {
     /// Unique key (e.g., "parking.replacementFee")
     pub key: &'static str,
