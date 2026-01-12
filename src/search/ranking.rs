@@ -78,7 +78,8 @@ impl UserRole {
             (UserRole::Enforcement, EntityType::GuestPass) => 0.85,
             (UserRole::Enforcement, EntityType::Person) => 0.5,
             (UserRole::Enforcement, EntityType::Unit) => 0.3,
-            (UserRole::Enforcement, EntityType::Setting) => 0.2, // Low priority for enforcement
+            (UserRole::Enforcement, EntityType::Setting) => 0.2,
+            (UserRole::Enforcement, EntityType::Command) => 0.5,
 
             // Leasing cares most about people and units
             (UserRole::Leasing, EntityType::Person) => 1.0,
@@ -87,6 +88,7 @@ impl UserRole {
             (UserRole::Leasing, EntityType::Pass) => 0.4,
             (UserRole::Leasing, EntityType::GuestPass) => 0.4,
             (UserRole::Leasing, EntityType::Setting) => 0.3,
+            (UserRole::Leasing, EntityType::Command) => 0.5,
 
             // Maintenance cares about units
             (UserRole::Maintenance, EntityType::Unit) => 1.0,
@@ -95,6 +97,7 @@ impl UserRole {
             (UserRole::Maintenance, EntityType::Pass) => 0.2,
             (UserRole::Maintenance, EntityType::GuestPass) => 0.2,
             (UserRole::Maintenance, EntityType::Setting) => 0.2,
+            (UserRole::Maintenance, EntityType::Command) => 0.5,
 
             // Admin and SuperAdmin - settings are important
             (UserRole::PropertyAdmin, EntityType::Unit) => 0.7,
@@ -102,10 +105,17 @@ impl UserRole {
             (UserRole::PropertyAdmin, EntityType::Vehicle) => 0.6,
             (UserRole::PropertyAdmin, EntityType::Pass) => 0.7,
             (UserRole::PropertyAdmin, EntityType::GuestPass) => 0.7,
-            (UserRole::PropertyAdmin, EntityType::Setting) => 0.8, // Admins care about settings
+            (UserRole::PropertyAdmin, EntityType::Setting) => 0.8,
+            (UserRole::PropertyAdmin, EntityType::Command) => 0.6,
 
-            (UserRole::SuperAdmin, EntityType::Setting) => 0.9, // Super admin cares most about settings
-            (UserRole::SuperAdmin, _) => 0.7, // Balanced for all else
+            // Leases - leasing agents care most, others care moderately
+            (UserRole::Leasing, EntityType::Lease) => 1.0,
+            (UserRole::PropertyAdmin, EntityType::Lease) => 0.8,
+            (UserRole::Enforcement, EntityType::Lease) => 0.2,
+            (UserRole::Maintenance, EntityType::Lease) => 0.2,
+
+            (UserRole::SuperAdmin, EntityType::Setting) => 0.9,
+            (UserRole::SuperAdmin, _) => 0.7,
         }
     }
 }

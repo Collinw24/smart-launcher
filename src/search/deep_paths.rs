@@ -144,6 +144,30 @@ pub fn get_deep_paths(entity_type: EntityType) -> Vec<DeepPath> {
             },
         ],
         EntityType::Setting => vec![],
+        EntityType::Command => vec![],
+        EntityType::Lease => vec![
+            DeepPath {
+                label: "Documents",
+                icon: "file-text",
+                path: "?tab=documents",
+                is_action: false,
+                action: None,
+            },
+            DeepPath {
+                label: "Signatures",
+                icon: "pen-tool",
+                path: "?tab=signatures",
+                is_action: false,
+                action: None,
+            },
+            DeepPath {
+                label: "Send for Signing",
+                icon: "send",
+                path: "#send",
+                is_action: true,
+                action: Some("send_lease"),
+            },
+        ],
     }
 }
 

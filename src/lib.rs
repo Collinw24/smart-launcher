@@ -26,6 +26,7 @@
 use async_trait::async_trait;
 use axum::{routing::{get, post}, Router};
 use sqlx::PgPool;
+use std::sync::Arc;
 
 use crm_core::{
     DashboardCard, EntityDefinition, EventDefinition, JobDefinition, JobError, JobResult,
@@ -43,6 +44,17 @@ pub mod settings;
 pub mod signals;
 
 mod handlers;
+
+use search::{SearchRegistry, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider}};
+
+/// Create the default search registry with all built-in providers.
+pub fn create_search_registry() -> SearchRegistry {
+    let mut registry = SearchRegistry::new();
+    registry.register(Arc::new(CoreSearchProvider::new()));
+    registry.register(Arc::new(ParkingSearchProvider::new()));
+    registry.register(Arc::new(LeasingSearchProvider::new()));
+    registry
+}
 
 /// The Smart Launcher module.
 pub struct LauncherModule;

@@ -13,8 +13,9 @@ use uuid::Uuid;
 
 use crate::{
     commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
+    create_search_registry,
     error::LauncherError,
-    search::{apply_ranking, search_all, EntityType, RankingWeights, SearchResult, UserRole},
+    search::{apply_ranking, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
 };
 
@@ -160,12 +161,11 @@ pub async fn search(
         }));
     }
 
-    // Search all entities in parallel
-    let mut results = search_all(&pool, &params.property_id, query, params.limit).await;
-
-    // Also search settings (these are static, no DB needed)
-    let settings_results = crate::settings::search_settings(query, params.limit as usize);
-    results.extend(settings_results);
+    // Search using the modular provider registry
+    let registry = create_search_registry();
+    let mut results = registry
+        .search_all(&pool, &params.property_id, query, params.limit)
+        .await;
 
     // Apply smart ranking if we have user info
     let personalized = if let Some(user_id) = params.user_id {

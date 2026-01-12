@@ -13,6 +13,8 @@ pub enum EntityType {
     Pass,
     GuestPass,
     Setting,
+    Command,
+    Lease,
 }
 
 impl EntityType {
@@ -24,6 +26,8 @@ impl EntityType {
             EntityType::Pass => "ticket",
             EntityType::GuestPass => "clock",
             EntityType::Setting => "settings",
+            EntityType::Command => "terminal",
+            EntityType::Lease => "file-text",
         }
     }
 
@@ -35,6 +39,8 @@ impl EntityType {
             EntityType::Pass => "pass",
             EntityType::GuestPass => "guest_pass",
             EntityType::Setting => "setting",
+            EntityType::Command => "command",
+            EntityType::Lease => "lease",
         }
     }
 }
@@ -298,6 +304,43 @@ impl From<PassRow> for SearchResult {
             icon: EntityType::Pass.icon(),
             href,
             score: MatchType::Prefix.base_score(),
+            match_reason: Some(match_type.to_string()),
+            deep_paths,
+            context_hint: None,
+        }
+    }
+}
+
+#[derive(Debug, FromRow)]
+pub struct LeaseRow {
+    pub id: String,
+    pub unit_label: String,
+    pub status: String,
+    pub lease_start: chrono::NaiveDate,
+    pub lease_end: chrono::NaiveDate,
+    pub primary_resident: Option<String>,
+    pub match_type: Option<String>,
+}
+
+impl From<LeaseRow> for SearchResult {
+    fn from(row: LeaseRow) -> Self {
+        let match_type = row.match_type.as_deref().unwrap_or("contains");
+        let status_display = row.status.replace('_', " ");
+        let subtitle = match &row.primary_resident {
+            Some(name) => Some(format!("{} - {}", status_display, name)),
+            None => Some(status_display),
+        };
+        let href = format!("/leasing/leases/{}", row.id);
+        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Lease);
+
+        SearchResult {
+            id: row.id,
+            entity_type: EntityType::Lease,
+            title: format!("Lease - Unit {}", row.unit_label),
+            subtitle,
+            icon: EntityType::Lease.icon(),
+            href,
+            score: MatchType::Contains.base_score(),
             match_reason: Some(match_type.to_string()),
             deep_paths,
             context_hint: None,
