@@ -33,6 +33,8 @@ use crm_core::{
     QuickAction, RoleDefaults, RouteDefinition, SettingSection,
 };
 
+pub mod adaptive;
+pub mod cache;
 pub mod commands;
 pub mod context;
 pub mod error;
@@ -190,10 +192,19 @@ impl Module for LauncherModule {
         ]
     }
 
-    async fn run_job(&self, job_id: &str, _pool: &PgPool) -> Result<JobResult, JobError> {
+    async fn run_job(&self, job_id: &str, pool: &PgPool) -> Result<JobResult, JobError> {
+        let redis_url = std::env::var("REDIS_URL").ok();
+        let cache = cache::Cache::new(redis_url.as_deref()).await;
+
         match job_id {
-            "launcher.aggregate-role-stats" | "launcher.decay-trending" | "launcher.cleanup-signals" => {
-                Ok(JobResult::success(0, 0))
+            "launcher.aggregate-role-stats" => {
+                adaptive::jobs::aggregate_role_stats(pool, &cache).await
+            }
+            "launcher.decay-trending" => {
+                adaptive::jobs::decay_trending(pool, &cache).await
+            }
+            "launcher.cleanup-signals" => {
+                adaptive::jobs::cleanup_old_signals(&cache).await
             }
             _ => Err(JobError::NotFound(format!(
                 "Job '{}' not found in launcher module",
