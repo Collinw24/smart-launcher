@@ -1,221 +1,332 @@
 # Smart Launcher
 
-**An agentic, learning command palette for Rust applications.**
+**The command palette your business app deserves.**
 
-Smart Launcher is a Spotlight/Alfred-style search system that learns from user behavior. It combines federated search, natural language intent detection, and adaptive ranking to surface the right result before you finish typing.
+Smart Launcher is a Spotlight/Alfred-style search and command system that learns from how your users work. Built in Rust for speed, designed for any business domain.
 
 ```
-┌──────────────────────────────────────────────────────────┐
-│  ⌘K                                                      │
-├──────────────────────────────────────────────────────────┤
-│  > show vacant units                                     │
-├──────────────────────────────────────────────────────────┤
-│  ⬡ Unit 204        Building A · Vacant     ← 0.95       │
-│  ⬡ Unit 308        Building B · Vacant     ← 0.87       │
-│  ⬡ Unit 102        Building A · Vacant     ← 0.82       │
-│  ─────────────────────────────────────────              │
-│  ⚡ Create Unit     Add new unit            ← fallback   │
-└──────────────────────────────────────────────────────────┘
-        ↑                    ↑                    ↑
-   FST intent          SQL + Tantivy        Adaptive
-   detection           federated search     ranking
+┌─────────────────────────────────────────────────────────────────────────┐
+│  ⌘K  Smart Launcher                                                     │
+├─────────────────────────────────────────────────────────────────────────┤
+│  show overdue invoices                                                  │
+├─────────────────────────────────────────────────────────────────────────┤
+│  📄 INV-2024-0892    Acme Corp · $12,450 · 15 days overdue              │
+│  📄 INV-2024-0847    GlobalTech · $8,200 · 8 days overdue               │
+│  📄 INV-2024-0831    StartupXYZ · $3,100 · 3 days overdue               │
+│  ──────────────────────────────────────────────────────────────────     │
+│  ⚡ Send Payment Reminder    Bulk action for selected                   │
+│  ⚡ Generate Aging Report    Export overdue summary                     │
+└─────────────────────────────────────────────────────────────────────────┘
+        │                              │                        │
+   Natural language              Federated search          Contextual
+   intent detection              across your data          commands
 ```
 
 ## Why Smart Launcher?
 
-Most search boxes are dumb. Type a query, get results sorted by text match. Smart Launcher is different:
+Your users shouldn't need to memorize your navigation. They should just say what they want.
 
-| Traditional Search | Smart Launcher |
-|-------------------|----------------|
-| Text matching only | Intent detection + text matching |
-| Static ranking | Learns from every interaction |
-| Single data source | Federated across providers |
-| Returns results | Returns results + suggests actions |
+| What Users Type | What They Get |
+|-----------------|---------------|
+| `"john smith"` | Customer record, recent orders, support tickets |
+| `"order 4521"` | Order details + quick actions (refund, track, resend) |
+| `"new invoice"` | Create invoice form, pre-filled from context |
+| `"overdue this week"` | Filtered list + bulk action commands |
 
-## Features
+### It Learns
 
-### Intent Detection (FST-based, <1ms)
+Every search, every click teaches the system:
 
-Natural language queries parsed in constant time using finite state transducers:
+- **Sales rep searches "leads" 50x/day?** → Leads appear first for them
+- **Support team always goes Order → Customer → Ticket?** → Predict and prefetch
+- **Monday mornings everyone checks "pending approvals"?** → Surface it automatically
 
-```rust
-"show vacant units"  →  Intent::Search {
-                          entity_type: Unit,
-                          filters: [Vacant]
-                        }
+## Industry Examples
 
-"new pass for 204"   →  Intent::Create {
-                          entity_type: Pass,
-                          target: Unit("204")
-                        }
-```
-
-### Adaptive Ranking
-
-The launcher learns from implicit signals:
-
-| Signal | Weight | How It Learns |
-|--------|--------|---------------|
-| Recency | 25% | Tracks last access time |
-| Frequency | 15% | Counts access per entity |
-| Role relevance | 12% | Aggregates team patterns |
-| Trending | 8% | Decays popularity scores |
-| Sequence prediction | +15% boost | Predicts next navigation |
-| User type bias | ±30% | Learns entity preferences |
-
-```rust
-// After selecting "Unit 204" from search:
-// - Unit type bias: +0.05 (you like units)
-// - Shown alternatives: -0.01 each (you didn't pick them)
-// - Sequence: Person → Unit (you often go to units after people)
-// - Trending: Unit 204 score bumped for property
-```
-
-### Federated Search
-
-Pluggable providers search in parallel with timeout handling:
-
-```rust
-#[async_trait]
-pub trait SearchProvider: Send + Sync {
-    fn name(&self) -> &'static str;
-    fn entity_types(&self) -> &[EntityType];
-
-    async fn search(
-        &self,
-        ctx: &SearchContext,
-        query: &str,
-        limit: usize,
-    ) -> Result<Vec<SearchResult>>;
-}
-
-// Registry searches all providers concurrently
-let results = registry.search_all(ctx, "john", 10).await?;
-```
-
-### Tantivy Integration
-
-Optional sub-5ms full-text search with fuzzy matching:
-
-```rust
-// Index entities
-tantivy.index_property(property_id, entities).await?;
-
-// Search with automatic fallback
-let results = tantivy.search(property_id, "john", 10)?;
-// Returns in <5ms, falls back to SQL if index missing
-```
-
-### Command Fallback
-
-When search results score poorly, inject relevant commands:
+### E-Commerce
 
 ```
-Query: "xyzzy"
-Results: [Person(score: 0.31), Unit(score: 0.28)]  // Below 0.4 threshold
+"order 4521"           → Order #4521 + [Refund] [Track] [Resend Email]
+"john@gmail returns"   → Customer John's return requests
+"low stock"            → Products below threshold + [Create PO] [Notify Vendor]
+">new product"         → Create product wizard
+"shipped yesterday"    → Orders with tracking, grouped by carrier
+```
 
-Injected: [
-  Command("Create Person", matches: "person"),
-  Command("Create Unit", matches: "unit")
-]
+### Healthcare / Clinics
+
+```
+"patient martinez"     → Patient record + [Schedule] [Message] [Prescriptions]
+"appointments tomorrow"→ Tomorrow's schedule, sorted by time
+"lab results pending"  → Patients awaiting results + [Send Results] [Call]
+">new appointment"     → Booking flow with availability check
+"dr chen schedule"     → Provider's calendar + open slots
+```
+
+### Logistics / Warehousing
+
+```
+"container MSKU-4829"  → Container status + location + contents
+"delayed shipments"    → Late deliveries + [Contact Carrier] [Notify Customer]
+"bin A-42"             → Inventory in location + recent picks
+">receive shipment"    → Receiving workflow
+"driver john routes"   → Driver's assigned routes + completion status
+```
+
+### Professional Services
+
+```
+"client acme corp"     → Client record + projects + invoices + contacts
+"billable this week"   → Time entries ready to invoice + [Generate Invoice]
+"project phoenix"      → Project dashboard + team + tasks + budget
+">new time entry"      → Quick time logging
+"proposals pending"    → Unsigned proposals + [Send Reminder] [Clone]
+```
+
+### Property Management
+
+```
+"unit 204"             → Unit details + residents + lease + maintenance
+"vacant units"         → Available inventory + [Schedule Showing] [List]
+"maintenance urgent"   → Priority work orders + [Assign] [Escalate]
+">new lease"           → Lease creation workflow
+"expiring next month"  → Leases ending soon + [Renew] [Notice]
 ```
 
 ## Architecture
 
 ```
-                    ┌─────────────────────────────────┐
-                    │        Smart Launcher           │
-                    └─────────────────────────────────┘
-                                   │
-        ┌──────────────────────────┼──────────────────────────┐
-        │                          │                          │
-        ▼                          ▼                          ▼
-┌───────────────┐        ┌─────────────────┐        ┌─────────────────┐
-│    Intent     │        │     Search      │        │    Adaptive     │
-│   Detection   │        │    Registry     │        │    Learning     │
-├───────────────┤        ├─────────────────┤        ├─────────────────┤
-│ FST patterns  │        │ Provider trait  │        │ Redis signals   │
-│ Entity extract│        │ Parallel search │        │ Feedback loop   │
-│ Confidence    │        │ Timeout handling│        │ Sequence pred   │
-└───────────────┘        └─────────────────┘        └─────────────────┘
-        │                          │                          │
-        │              ┌───────────┴───────────┐              │
-        │              │                       │              │
-        │              ▼                       ▼              │
-        │      ┌─────────────┐        ┌─────────────┐        │
-        │      │   Tantivy   │        │  SQL + trgm │        │
-        │      │   (<5ms)    │        │  (<100ms)   │        │
-        │      └─────────────┘        └─────────────┘        │
-        │                                                     │
-        └─────────────────────┬───────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│                         Smart Launcher                               │
+├─────────────────────────────────────────────────────────────────────┤
+│  ┌─────────────┐    ┌─────────────┐    ┌─────────────────────────┐  │
+│  │   Intent    │    │   Search    │    │   Adaptive Learning     │  │
+│  │  Detection  │    │  Registry   │    │                         │  │
+│  ├─────────────┤    ├─────────────┤    ├─────────────────────────┤  │
+│  │ FST-based   │    │ Pluggable   │    │ User type biases        │  │
+│  │ NLP parser  │    │ providers   │    │ Sequence prediction     │  │
+│  │ <1ms        │    │ Parallel    │    │ Role-based weights      │  │
+│  │             │    │ Timeout     │    │ Property/org trending   │  │
+│  └─────────────┘    └─────────────┘    └─────────────────────────┘  │
+│         │                  │                       │                 │
+│         └──────────────────┼───────────────────────┘                 │
+│                            │                                         │
+│                   ┌────────┴────────┐                                │
+│                   │  Ranked Results │                                │
+│                   │  + Commands     │                                │
+│                   └─────────────────┘                                │
+└─────────────────────────────────────────────────────────────────────┘
                               │
-                              ▼
-                    ┌─────────────────┐
-                    │  Ranked Results │
-                    │  + Commands     │
-                    └─────────────────┘
+              ┌───────────────┼───────────────┐
+              │               │               │
+              ▼               ▼               ▼
+        ┌──────────┐   ┌──────────┐   ┌──────────┐
+        │ Tantivy  │   │   SQL    │   │  Your    │
+        │ (<5ms)   │   │  + trgm  │   │ Provider │
+        └──────────┘   └──────────┘   └──────────┘
+```
+
+## Features
+
+### Intent Detection
+
+Natural language → structured intent in <1ms using finite state transducers:
+
+```rust
+use smart_launcher::intent::analyze_query;
+
+let intent = analyze_query("show overdue invoices");
+// Intent::Search {
+//   entity_type: Some(Invoice),
+//   filters: vec![Filter::Status("overdue")],
+//   confidence: 0.94
+// }
+
+let intent = analyze_query("new customer acme");
+// Intent::Create {
+//   entity_type: Customer,
+//   prefill: Some("acme"),
+//   confidence: 0.89
+// }
+```
+
+### Federated Search
+
+Register providers for each entity type. Launcher searches them in parallel:
+
+```rust
+use smart_launcher::search::{SearchProvider, SearchRegistry, SearchResult};
+
+struct CustomerProvider { /* your db pool */ }
+
+#[async_trait]
+impl SearchProvider for CustomerProvider {
+    fn name(&self) -> &'static str { "customers" }
+
+    fn entity_types(&self) -> &[&str] {
+        &["customer", "contact", "lead"]
+    }
+
+    async fn search(&self, ctx: &SearchContext, query: &str) -> Result<Vec<SearchResult>> {
+        // Your search logic - SQL, Elasticsearch, whatever
+        let customers = sqlx::query_as!(...)
+            .fetch_all(&self.pool)
+            .await?;
+
+        Ok(customers.into_iter().map(|c| SearchResult {
+            id: c.id.to_string(),
+            entity_type: "customer".into(),
+            title: c.name,
+            subtitle: Some(c.email),
+            href: format!("/customers/{}", c.id),
+            score: 1.0,
+            ..Default::default()
+        }).collect())
+    }
+}
+
+// Register providers
+let registry = SearchRegistry::new()
+    .register(CustomerProvider::new(pool.clone()))
+    .register(OrderProvider::new(pool.clone()))
+    .register(InvoiceProvider::new(pool.clone()));
+
+// Search all at once (parallel, with timeout)
+let results = registry.search_all(ctx, "acme corp", 10).await?;
+```
+
+### Adaptive Ranking
+
+Results improve based on user behavior:
+
+```rust
+// Base ranking weights
+Recency:           25%   // Recently accessed items score higher
+Frequency:         15%   // Frequently accessed items score higher
+Text match:        25%   // Prefix > contains > fuzzy
+Role relevance:    12%   // Sales sees leads first, support sees tickets
+Trending:           8%   // Popular across the organization
+Session context:   10%   // Related to current activity
+Temporal:           5%   // Time-of-day patterns
+
+// Learned adjustments (per-user)
+Type bias:        ±30%   // User's entity type preferences
+Sequence boost:   +15%   // Predicted next navigation
+```
+
+### Command Injection
+
+When search results aren't great, suggest relevant actions:
+
+```
+Query: "xyzzy"
+Results: [Customer(score: 0.31)]  ← Below threshold
+
+Injected:
+  ⚡ Create Customer    "Add new customer record"
+  ⚡ Search Help        "Tips for finding records"
+```
+
+### Predictive Prefetch
+
+WebSocket connection predicts and prefetches related entities:
+
+```typescript
+// User views Customer "Acme Corp"
+// → Launcher prefetches their recent orders, contacts, invoices
+// → Next search has instant results from cache
 ```
 
 ## Performance
 
-| Component | Target | Achieved |
-|-----------|--------|----------|
-| Intent detection | <1ms | ✓ FST O(n) |
-| Tantivy search | <5ms | ✓ In-memory index |
-| SQL search | <100ms P95 | ✓ pg_trgm + GIN |
-| Zero-state | <50ms | ✓ Redis cache |
-| Adaptive ranking | <2ms | ✓ Preloaded signals |
+| Component | Target | How |
+|-----------|--------|-----|
+| Intent detection | <1ms | FST pattern matching (O(n) on query length) |
+| Tantivy search | <5ms | In-memory inverted index |
+| SQL fallback | <100ms p95 | pg_trgm + GIN indexes |
+| Zero-state | <50ms | Redis-cached suggestions |
+| Ranking | <2ms | Preloaded signals from Redis |
 
 ## Tech Stack
 
-| Crate | Purpose |
-|-------|---------|
-| [`axum`](https://github.com/tokio-rs/axum) | Async HTTP + WebSocket |
-| [`tantivy`](https://github.com/quickwit-oss/tantivy) | Full-text search engine |
-| [`nom`](https://github.com/rust-bakery/nom) | Parser combinators for grammar |
-| [`fst`](https://github.com/BurntSushi/fst) | Finite state transducers |
-| [`sqlx`](https://github.com/launchbadge/sqlx) | Async Postgres with compile-time checks |
-| [`redis`](https://github.com/redis-rs/redis-rs) | Adaptive signal storage |
+| Crate | Why |
+|-------|-----|
+| [`axum`](https://github.com/tokio-rs/axum) | Async HTTP + WebSocket, tower middleware |
+| [`tantivy`](https://github.com/quickwit-oss/tantivy) | Lucene-like full-text search, pure Rust |
+| [`fst`](https://github.com/BurntSushi/fst) | Finite state transducers for intent matching |
+| [`nom`](https://github.com/rust-bakery/nom) | Parser combinators for action grammar |
+| [`sqlx`](https://github.com/launchbadge/sqlx) | Compile-time checked SQL |
+| [`redis`](https://github.com/redis-rs/redis-rs) | Adaptive signals + caching |
 | [`tokio`](https://github.com/tokio-rs/tokio) | Async runtime |
+
+## Frontend
+
+React components included in `/web`:
+
+```tsx
+import { SmartLauncher, SmartLauncherProvider } from '@smart-launcher/react';
+
+// Add to your layout
+function App() {
+  return (
+    <SmartLauncherProvider
+      endpoint="/api/launcher"
+      onNavigate={(href) => router.push(href)}
+    >
+      <YourApp />
+    </SmartLauncherProvider>
+  );
+}
+
+// Cmd+K / Ctrl+K automatically opens the launcher
+// Or trigger programmatically:
+const { openLauncher } = useLauncher();
+```
+
+Features:
+- **Animated modal** with spring physics (Framer Motion)
+- **Keyboard navigation** (↑↓ to select, ↵ to confirm, esc to close)
+- **Deep paths** - expand results to see sub-navigation
+- **Action chips** - visual feedback for parsed actions
+- **Zero-state** - recent items + suggestions before typing
+- **Prefetch integration** - WebSocket for predictive caching
 
 ## Roadmap
 
-### Phase 1: Foundation ✓
+### Done
 
-- [x] `SearchProvider` trait for federated search
-- [x] `SearchRegistry` with parallel execution
+- [x] Federated search with provider pattern
+- [x] FST-based intent detection (<1ms)
 - [x] Tantivy full-text integration
-- [x] FST-based intent detection
-- [x] Entity extraction from queries
-
-### Phase 2: Intelligence ✓
-
 - [x] Adaptive ranking with Redis signals
-- [x] Implicit feedback processing
-- [x] Sequence prediction (A → B patterns)
+- [x] Sequence prediction (A → B navigation patterns)
 - [x] Role-based relevance weighting
 - [x] Command fallback injection
+- [x] React component library
+- [x] WebSocket prefetch
 
-### Phase 3: Standalone (In Progress)
+### In Progress
 
-- [ ] Remove application-specific coupling
-- [ ] Generic provider implementations
+- [ ] Remove domain-specific coupling
 - [ ] Configuration-driven entity types
-- [ ] Plugin system for commands/settings
+- [ ] Generic provider examples
+- [ ] Plugin system for commands
+
+### Planned
+
 - [ ] Publish to crates.io
-
-### Phase 4: Advanced
-
-- [ ] WebSocket prefetch for predicted navigation
-- [ ] Cross-session learning
-- [ ] A/B testing for ranking weights
+- [ ] npm package for React components
 - [ ] Embedding-based semantic search
+- [ ] A/B testing for ranking weights
+- [ ] Analytics dashboard
 
 ## Status
 
-**Currently in extraction.** Smart Launcher was built inside a larger application and is being extracted into a standalone crate. The core architecture (search registry, intent detection, adaptive ranking) is stable and production-tested. Provider implementations are being generalized.
+**Extracting from production.** Smart Launcher powers search in a production business application. We're generalizing it into a standalone library.
 
-Watch this repo for updates or star it to show interest.
+The core (intent detection, search registry, adaptive ranking) is stable. Provider implementations are being made generic.
+
+Star the repo to follow progress.
 
 ## License
 
