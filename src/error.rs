@@ -21,8 +21,20 @@ pub enum LauncherError {
     #[error("Unauthorized")]
     Unauthorized,
 
+    #[error("Forbidden")]
+    Forbidden,
+
     #[error("Internal error: {0}")]
     Internal(String),
+}
+
+impl From<crm_core::PropertyAccessError> for LauncherError {
+    fn from(err: crm_core::PropertyAccessError) -> Self {
+        match err {
+            crm_core::PropertyAccessError::Forbidden => LauncherError::Forbidden,
+            crm_core::PropertyAccessError::Database(e) => LauncherError::Database(e),
+        }
+    }
 }
 
 impl IntoResponse for LauncherError {
@@ -32,6 +44,7 @@ impl IntoResponse for LauncherError {
             LauncherError::InvalidQuery(_) => (StatusCode::BAD_REQUEST, "Invalid query"),
             LauncherError::PropertyNotFound => (StatusCode::NOT_FOUND, "Property not found"),
             LauncherError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized"),
+            LauncherError::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
             LauncherError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
         };
 

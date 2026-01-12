@@ -4,8 +4,9 @@ use axum::{
     extract::{Query, State},
     http::StatusCode,
     response::IntoResponse,
-    Json,
+    Extension, Json,
 };
+use crm_core::{require_property_access, CurrentUser};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -96,8 +97,12 @@ pub struct AccessRequest {
 /// Search across all entity types.
 pub async fn search(
     State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
     Query(params): Query<SearchParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
+    // Verify user has access to this property
+    require_property_access(&pool, &user, &params.property_id.to_string()).await?;
+
     let start = std::time::Instant::now();
     let query = params.q.trim();
 
@@ -184,8 +189,12 @@ pub async fn search(
 /// Get zero-state suggestions (recent items, suggested items).
 pub async fn suggestions(
     State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
     Query(params): Query<SuggestionsParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
+    // Verify user has access to this property
+    require_property_access(&pool, &user, &params.property_id.to_string()).await?;
+
     let mut recent = Vec::new();
     let suggested = Vec::new();
 
@@ -217,8 +226,12 @@ pub async fn suggestions(
 /// Record a selection from search results (for learning).
 pub async fn select(
     State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
     Json(req): Json<SelectRequest>,
 ) -> Result<impl IntoResponse, LauncherError> {
+    // Verify user has access to this property
+    require_property_access(&pool, &user, &req.property_id.to_string()).await?;
+
     record_selection(
         &pool,
         req.user_id,
@@ -246,8 +259,12 @@ pub async fn select(
 /// Record an entity access (page view, edit, etc).
 pub async fn access(
     State(pool): State<PgPool>,
+    Extension(user): Extension<CurrentUser>,
     Json(req): Json<AccessRequest>,
 ) -> Result<impl IntoResponse, LauncherError> {
+    // Verify user has access to this property
+    require_property_access(&pool, &user, &req.property_id.to_string()).await?;
+
     record_access(
         &pool,
         req.user_id,
