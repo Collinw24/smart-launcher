@@ -39,19 +39,34 @@ impl From<crm_core::PropertyAccessError> for LauncherError {
 
 impl IntoResponse for LauncherError {
     fn into_response(self) -> Response {
-        let (status, message) = match &self {
-            LauncherError::Database(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Database error"),
-            LauncherError::InvalidQuery(_) => (StatusCode::BAD_REQUEST, "Invalid query"),
-            LauncherError::PropertyNotFound => (StatusCode::NOT_FOUND, "Property not found"),
-            LauncherError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized"),
-            LauncherError::Forbidden => (StatusCode::FORBIDDEN, "Forbidden"),
-            LauncherError::Internal(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Internal error"),
+        let (status, message, details) = match self {
+            LauncherError::Database(ref err) => {
+                tracing::error!("Launcher database error: {:?}", err);
+                (StatusCode::INTERNAL_SERVER_ERROR, "Database error", None)
+            }
+            LauncherError::InvalidQuery(ref msg) => {
+                (StatusCode::BAD_REQUEST, "Invalid query", Some(msg.clone()))
+            }
+            LauncherError::PropertyNotFound => {
+                (StatusCode::NOT_FOUND, "Property not found", None)
+            }
+            LauncherError::Unauthorized => {
+                (StatusCode::UNAUTHORIZED, "Unauthorized", None)
+            }
+            LauncherError::Forbidden => {
+                (StatusCode::FORBIDDEN, "Forbidden", None)
+            }
+            LauncherError::Internal(ref err) => {
+                tracing::error!("Launcher internal error: {}", err);
+                (StatusCode::INTERNAL_SERVER_ERROR, "Internal error", None)
+            }
         };
 
-        let body = serde_json::json!({
-            "error": message,
-            "details": self.to_string(),
-        });
+        let body = if let Some(d) = details {
+            serde_json::json!({ "error": message, "details": d })
+        } else {
+            serde_json::json!({ "error": message })
+        };
 
         (status, Json(body)).into_response()
     }
