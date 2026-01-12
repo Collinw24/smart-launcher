@@ -15,6 +15,7 @@ pub enum EntityType {
     Setting,
     Command,
     Lease,
+    TeamMember,
 }
 
 impl EntityType {
@@ -28,6 +29,7 @@ impl EntityType {
             EntityType::Setting => "settings",
             EntityType::Command => "terminal",
             EntityType::Lease => "file-text",
+            EntityType::TeamMember => "users",
         }
     }
 
@@ -41,6 +43,7 @@ impl EntityType {
             EntityType::Setting => "setting",
             EntityType::Command => "command",
             EntityType::Lease => "lease",
+            EntityType::TeamMember => "team_member",
         }
     }
 }
@@ -353,6 +356,39 @@ impl From<LeaseRow> for SearchResult {
             icon: EntityType::Lease.icon(),
             href,
             score: MatchType::Contains.base_score(),
+            match_reason: Some(match_type.to_string()),
+            deep_paths,
+            context_hint: None,
+        }
+    }
+}
+
+#[derive(Debug, FromRow)]
+pub struct TeamMemberRow {
+    pub id: String,
+    pub name: Option<String>,
+    pub email: String,
+    pub role: String,
+    pub match_type: Option<String>,
+}
+
+impl From<TeamMemberRow> for SearchResult {
+    fn from(row: TeamMemberRow) -> Self {
+        let match_type = row.match_type.as_deref().unwrap_or("prefix");
+        let title = row.name.unwrap_or_else(|| row.email.clone());
+        let role_display = row.role.replace('_', " ");
+        let subtitle = Some(role_display);
+        let href = format!("/settings/team/{}", row.id);
+        let deep_paths = super::deep_paths::get_deep_paths(EntityType::TeamMember);
+
+        SearchResult {
+            id: row.id,
+            entity_type: EntityType::TeamMember,
+            title,
+            subtitle,
+            icon: EntityType::TeamMember.icon(),
+            href,
+            score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
             deep_paths,
             context_hint: None,

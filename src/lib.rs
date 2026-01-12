@@ -51,7 +51,7 @@ pub mod signals;
 
 mod handlers;
 
-use search::{SearchRegistry, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider}};
+use search::{SearchRegistry, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider, TeamSearchProvider}};
 
 /// Create the default search registry with all built-in providers.
 pub fn create_search_registry() -> SearchRegistry {
@@ -59,6 +59,7 @@ pub fn create_search_registry() -> SearchRegistry {
     registry.register(Arc::new(CoreSearchProvider::new()));
     registry.register(Arc::new(ParkingSearchProvider::new()));
     registry.register(Arc::new(LeasingSearchProvider::new()));
+    registry.register(Arc::new(TeamSearchProvider::new()));
     registry
 }
 

@@ -113,6 +113,13 @@ impl UserRole {
             (UserRole::Enforcement, EntityType::Lease) => 0.2,
             (UserRole::Maintenance, EntityType::Lease) => 0.2,
 
+            // Team members - admins care about team management
+            (UserRole::SuperAdmin, EntityType::TeamMember) => 1.0,
+            (UserRole::PropertyAdmin, EntityType::TeamMember) => 0.8,
+            (UserRole::Leasing, EntityType::TeamMember) => 0.3,
+            (UserRole::Enforcement, EntityType::TeamMember) => 0.2,
+            (UserRole::Maintenance, EntityType::TeamMember) => 0.2,
+
             (UserRole::SuperAdmin, EntityType::Setting) => 0.9,
             (UserRole::SuperAdmin, _) => 0.7,
         }
