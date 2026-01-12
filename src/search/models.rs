@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
 
 /// Supported entity types for search.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum EntityType {
     Unit,
@@ -39,6 +39,23 @@ impl EntityType {
     }
 }
 
+/// A deep path into an entity - a specific tab, action, or view.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeepPath {
+    /// Display label (e.g., "Vehicles", "Issue Pass")
+    pub label: &'static str,
+    /// Icon name
+    pub icon: &'static str,
+    /// Path suffix to append to entity href (e.g., "?tab=vehicles")
+    pub path: &'static str,
+    /// Whether this is an action (opens modal) vs navigation
+    #[serde(default)]
+    pub is_action: bool,
+    /// Action type if is_action is true (e.g., "issue_guest_pass")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub action: Option<&'static str>,
+}
+
 /// A single search result.
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchResult {
@@ -53,6 +70,12 @@ pub struct SearchResult {
     pub score: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_reason: Option<String>,
+    /// Deep paths - specific destinations within this entity
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub deep_paths: Vec<DeepPath>,
+    /// Context hint - why this result is relevant right now
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context_hint: Option<String>,
 }
 
 /// Match type for ranking.
@@ -187,6 +210,7 @@ impl From<UnitRow> for SearchResult {
             _ => None,
         };
         let href = format!("/units/{}", row.id);
+        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Unit);
 
         SearchResult {
             id: row.id,
@@ -197,6 +221,8 @@ impl From<UnitRow> for SearchResult {
             href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
+            deep_paths,
+            context_hint: None,
         }
     }
 }
@@ -210,6 +236,7 @@ impl From<PersonRow> for SearchResult {
             (_, ptype) => Some(ptype.replace('_', " ")),
         };
         let href = format!("/people/{}", row.id);
+        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Person);
 
         SearchResult {
             id: row.id,
@@ -220,6 +247,8 @@ impl From<PersonRow> for SearchResult {
             href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
+            deep_paths,
+            context_hint: None,
         }
     }
 }
@@ -234,6 +263,7 @@ impl From<VehicleRow> for SearchResult {
             _ => None,
         };
         let href = format!("/parking/vehicles/{}", row.id);
+        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Vehicle);
 
         SearchResult {
             id: row.id,
@@ -244,6 +274,8 @@ impl From<VehicleRow> for SearchResult {
             href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
+            deep_paths,
+            context_hint: None,
         }
     }
 }
@@ -256,6 +288,7 @@ impl From<PassRow> for SearchResult {
             None => Some(row.category.clone()),
         };
         let href = format!("/parking/passes/{}", row.id);
+        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Pass);
 
         SearchResult {
             id: row.id,
@@ -266,6 +299,8 @@ impl From<PassRow> for SearchResult {
             href,
             score: MatchType::Prefix.base_score(),
             match_reason: Some(match_type.to_string()),
+            deep_paths,
+            context_hint: None,
         }
     }
 }

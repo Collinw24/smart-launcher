@@ -188,6 +188,8 @@ pub fn search_settings(query: &str, limit: usize) -> Vec<SearchResult> {
             href: setting.href.to_string(),
             score: 0.8,
             match_reason: Some("contains".to_string()),
+            deep_paths: vec![],
+            context_hint: None,
         })
         .collect()
 }

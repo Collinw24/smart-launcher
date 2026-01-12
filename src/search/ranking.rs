@@ -6,8 +6,11 @@
 //! - Trending: Items popular across the property
 //! - Role relevance: Items matching user's role
 //! - Text match quality: How well the query matches
+//! - Session context: What the user is currently working on
+//! - Temporal patterns: Time-of-day, day-of-week relevance
 
 use super::models::{EntityType, MatchType, SearchResult};
+use crate::context::{SessionContext, TemporalContext, get_temporal_entity_boost};
 
 /// Ranking weights for different signals.
 #[derive(Debug, Clone, Copy)]
@@ -17,16 +20,20 @@ pub struct RankingWeights {
     pub trending: f64,
     pub role_relevance: f64,
     pub text_match: f64,
+    pub session_context: f64,
+    pub temporal: f64,
 }
 
 impl Default for RankingWeights {
     fn default() -> Self {
         Self {
-            recency: 0.30,
-            frequency: 0.20,
-            trending: 0.10,
-            role_relevance: 0.15,
+            recency: 0.25,
+            frequency: 0.15,
+            trending: 0.08,
+            role_relevance: 0.12,
             text_match: 0.25,
+            session_context: 0.10,
+            temporal: 0.05,
         }
     }
 }
@@ -49,6 +56,16 @@ impl UserRole {
             "maintenance" | "maintenance_tech" => UserRole::Maintenance,
             "super_admin" | "superadmin" => UserRole::SuperAdmin,
             _ => UserRole::PropertyAdmin,
+        }
+    }
+
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            UserRole::Enforcement => "enforcement",
+            UserRole::Leasing => "leasing",
+            UserRole::PropertyAdmin => "property_admin",
+            UserRole::Maintenance => "maintenance",
+            UserRole::SuperAdmin => "super_admin",
         }
     }
 
@@ -155,6 +172,9 @@ pub fn apply_ranking(
     user_role: UserRole,
     weights: RankingWeights,
 ) {
+    let temporal_ctx = TemporalContext::now();
+    let role_str = user_role.as_str();
+
     for result in results.iter_mut() {
         let entity_type_str = result.entity_type.as_str();
 
@@ -173,12 +193,16 @@ pub fn apply_ranking(
             _ => 0.5,
         };
 
-        // Combine with weights
+        // Temporal boost based on time of day/week/month
+        let temporal = get_temporal_entity_boost(result.entity_type, &temporal_ctx, Some(role_str));
+
+        // Combine with weights (session context handled separately when available)
         result.score = weights.recency * recency
             + weights.frequency * frequency
             + weights.trending * trending
             + weights.role_relevance * role_boost
-            + weights.text_match * text_match;
+            + weights.text_match * text_match
+            + weights.temporal * temporal;
 
         // Update match reason to reflect ranking
         if recency > 0.5 {
@@ -187,6 +211,80 @@ pub fn apply_ranking(
             result.match_reason = Some("frequent".to_string());
         } else if trending > 0.5 {
             result.match_reason = Some("trending".to_string());
+        } else if temporal > 0.1 {
+            result.match_reason = Some("timely".to_string());
+        }
+    }
+
+    // Sort by score descending
+    results.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+}
+
+/// Apply smart ranking with full session context.
+pub fn apply_ranking_with_context(
+    results: &mut [SearchResult],
+    user_signals: &UserSignals,
+    property_signals: &PropertySignals,
+    user_role: UserRole,
+    weights: RankingWeights,
+    session: Option<&SessionContext>,
+) {
+    let temporal_ctx = TemporalContext::now();
+    let role_str = user_role.as_str();
+
+    for result in results.iter_mut() {
+        let entity_type_str = result.entity_type.as_str();
+
+        // Calculate individual scores
+        let recency = user_signals.recency_score(&result.id, entity_type_str);
+        let frequency = user_signals.frequency_score(&result.id, entity_type_str);
+        let trending = property_signals.trending_score(&result.id, entity_type_str);
+        let role_boost = user_role.entity_boost(result.entity_type);
+
+        // Text match score from the match reason
+        let text_match = match result.match_reason.as_deref() {
+            Some("exact") => MatchType::Exact.base_score(),
+            Some("prefix") => MatchType::Prefix.base_score(),
+            Some("contains") => MatchType::Contains.base_score(),
+            Some("fuzzy") => MatchType::Fuzzy.base_score(),
+            _ => 0.5,
+        };
+
+        // Temporal boost
+        let temporal = get_temporal_entity_boost(result.entity_type, &temporal_ctx, Some(role_str));
+
+        // Session context boost
+        let session_boost = session
+            .map(|s| crate::context::boost_score_by_context(result.entity_type, &result.id, s))
+            .unwrap_or(0.0);
+
+        // Combine all signals
+        result.score = weights.recency * recency
+            + weights.frequency * frequency
+            + weights.trending * trending
+            + weights.role_relevance * role_boost
+            + weights.text_match * text_match
+            + weights.temporal * temporal
+            + weights.session_context * session_boost;
+
+        // Update context hint based on what boosted this result
+        if session_boost > 0.1 {
+            result.context_hint = Some("Related to current task".to_string());
+        } else if temporal > 0.1 {
+            result.context_hint = Some("Common at this time".to_string());
+        }
+
+        // Update match reason to reflect ranking
+        if recency > 0.5 {
+            result.match_reason = Some("recent".to_string());
+        } else if frequency > 0.5 {
+            result.match_reason = Some("frequent".to_string());
+        } else if session_boost > 0.2 {
+            result.match_reason = Some("contextual".to_string());
+        } else if trending > 0.5 {
+            result.match_reason = Some("trending".to_string());
+        } else if temporal > 0.1 {
+            result.match_reason = Some("timely".to_string());
         }
     }
 

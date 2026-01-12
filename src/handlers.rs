@@ -380,6 +380,8 @@ async fn resolve_units_batch(pool: &PgPool, property_id: &str, ids: Vec<String>)
         href: format!("/units/{}", row.0),
         score: 0.0,
         match_reason: Some("recent".to_string()),
+        deep_paths: crate::search::get_deep_paths(EntityType::Unit),
+        context_hint: None,
     })
     .collect()
 }
@@ -411,6 +413,8 @@ async fn resolve_persons_batch(pool: &PgPool, property_id: &str, ids: Vec<String
         href: format!("/people/{}", row.0),
         score: 0.0,
         match_reason: Some("recent".to_string()),
+        deep_paths: crate::search::get_deep_paths(EntityType::Person),
+        context_hint: None,
     })
     .collect()
 }
@@ -445,6 +449,8 @@ async fn resolve_vehicles_batch(pool: &PgPool, ids: Vec<String>) -> Vec<SearchRe
             href: format!("/parking/vehicles/{}", row.0),
             score: 0.0,
             match_reason: Some("recent".to_string()),
+            deep_paths: crate::search::get_deep_paths(EntityType::Vehicle),
+            context_hint: None,
         }
     })
     .collect()
@@ -476,6 +482,8 @@ async fn resolve_passes_batch(pool: &PgPool, property_id: &str, ids: Vec<String>
         href: format!("/parking/passes/{}", row.0),
         score: 0.0,
         match_reason: Some("recent".to_string()),
+        deep_paths: crate::search::get_deep_paths(EntityType::Pass),
+        context_hint: None,
     })
     .collect()
 }
