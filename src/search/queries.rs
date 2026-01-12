@@ -4,14 +4,13 @@
 //! Uses pg_trgm for fuzzy matching.
 
 use sqlx::PgPool;
-use uuid::Uuid;
 
 use super::models::{PassRow, PersonRow, SearchResult, UnitRow, VehicleRow};
 
 /// Search units by label.
 pub async fn search_units(
     pool: &PgPool,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
     limit: i32,
 ) -> Result<Vec<SearchResult>, sqlx::Error> {
@@ -63,7 +62,7 @@ pub async fn search_units(
 /// Search persons by name or email.
 pub async fn search_persons(
     pool: &PgPool,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
     limit: i32,
 ) -> Result<Vec<SearchResult>, sqlx::Error> {
@@ -120,7 +119,7 @@ pub async fn search_persons(
 /// Search vehicles by plate.
 pub async fn search_vehicles(
     pool: &PgPool,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
     limit: i32,
 ) -> Result<Vec<SearchResult>, sqlx::Error> {
@@ -177,7 +176,7 @@ pub async fn search_vehicles(
 /// Search passes by pass code.
 pub async fn search_passes(
     pool: &PgPool,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
     limit: i32,
 ) -> Result<Vec<SearchResult>, sqlx::Error> {
@@ -230,7 +229,7 @@ pub async fn search_passes(
 /// Search all entity types in parallel.
 pub async fn search_all(
     pool: &PgPool,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
     limit: i32,
 ) -> Vec<SearchResult> {

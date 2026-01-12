@@ -2,7 +2,6 @@
 
 use serde::{Deserialize, Serialize};
 use sqlx::FromRow;
-use uuid::Uuid;
 
 /// Supported entity types for search.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -43,7 +42,7 @@ impl EntityType {
 /// A single search result.
 #[derive(Debug, Clone, Serialize)]
 pub struct SearchResult {
-    pub id: Uuid,
+    pub id: String,
     #[serde(rename = "type")]
     pub entity_type: EntityType,
     pub title: String,
@@ -89,7 +88,7 @@ impl MatchType {
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
     pub q: String,
-    pub property_id: Uuid,
+    pub property_id: String,
     #[serde(default)]
     pub types: Option<Vec<String>>,
     #[serde(default = "default_limit")]
@@ -120,7 +119,7 @@ pub struct SearchResponse {
 /// Suggestions request parameters.
 #[derive(Debug, Deserialize)]
 pub struct SuggestionsParams {
-    pub property_id: Uuid,
+    pub property_id: String,
 }
 
 /// Zero-state suggestions response.
@@ -135,7 +134,7 @@ pub struct SuggestionsResponse {
 
 #[derive(Debug, FromRow)]
 pub struct UnitRow {
-    pub id: Uuid,
+    pub id: String,
     pub label: String,
     pub property_name: Option<String>,
     pub resident_count: Option<i64>,
@@ -144,7 +143,7 @@ pub struct UnitRow {
 
 #[derive(Debug, FromRow)]
 pub struct PersonRow {
-    pub id: Uuid,
+    pub id: String,
     pub first_name: String,
     pub last_name: String,
     pub full_name: Option<String>,
@@ -156,7 +155,7 @@ pub struct PersonRow {
 
 #[derive(Debug, FromRow)]
 pub struct VehicleRow {
-    pub id: Uuid,
+    pub id: String,
     pub plate: String,
     pub make: Option<String>,
     pub model: Option<String>,
@@ -167,7 +166,7 @@ pub struct VehicleRow {
 
 #[derive(Debug, FromRow)]
 pub struct PassRow {
-    pub id: Uuid,
+    pub id: String,
     pub pass_code: String,
     pub category: String,
     pub status: String,

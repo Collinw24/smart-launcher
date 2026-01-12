@@ -25,7 +25,7 @@ use crate::{
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
     pub q: String,
-    pub property_id: Uuid,
+    pub property_id: String,
     #[serde(default)]
     pub user_id: Option<Uuid>,
     #[serde(default)]
@@ -55,7 +55,7 @@ pub struct SearchMeta {
 
 #[derive(Debug, Deserialize)]
 pub struct SuggestionsParams {
-    pub property_id: Uuid,
+    pub property_id: String,
     #[serde(default)]
     pub user_id: Option<Uuid>,
     #[serde(default)]
@@ -72,18 +72,18 @@ pub struct SuggestionsResponse {
 #[derive(Debug, Deserialize)]
 pub struct SelectRequest {
     pub query: String,
-    pub selected_id: Uuid,
+    pub selected_id: String,
     pub selected_type: String,
-    pub property_id: Uuid,
+    pub property_id: String,
     pub user_id: Uuid,
 }
 
 #[derive(Debug, Deserialize)]
 pub struct AccessRequest {
     pub entity_type: String,
-    pub entity_id: Uuid,
+    pub entity_id: String,
     pub access_type: String,
-    pub property_id: Uuid,
+    pub property_id: String,
     pub user_id: Uuid,
 }
 
@@ -98,7 +98,7 @@ pub async fn search(
     Query(params): Query<SearchParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &params.property_id.to_string()).await?;
+    require_property_access(&pool, &user, &params.property_id).await?;
 
     let start = std::time::Instant::now();
     let query = params.q.trim();
@@ -132,7 +132,7 @@ pub async fn search(
     }
 
     // Search all entities in parallel
-    let mut results = search_all(&pool, params.property_id, query, params.limit).await;
+    let mut results = search_all(&pool, &params.property_id, query, params.limit).await;
 
     // Also search settings (these are static, no DB needed)
     let settings_results = crate::settings::search_settings(query, params.limit as usize);
@@ -140,10 +140,10 @@ pub async fn search(
 
     // Apply smart ranking if we have user info
     let personalized = if let Some(user_id) = params.user_id {
-        let user_signals = load_user_signals(&pool, user_id, params.property_id)
+        let user_signals = load_user_signals(&pool, user_id, &params.property_id)
             .await
             .unwrap_or_default();
-        let property_signals = load_property_signals(&pool, params.property_id)
+        let property_signals = load_property_signals(&pool, &params.property_id)
             .await
             .unwrap_or_default();
         let role = params
@@ -194,15 +194,15 @@ pub async fn suggestions(
     Query(params): Query<SuggestionsParams>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &params.property_id.to_string()).await?;
+    require_property_access(&pool, &user, &params.property_id).await?;
 
     let suggested = Vec::new();
 
     // Load recent items - batched to avoid N+1 queries
     let recent = if let Some(user_id) = params.user_id {
         let recent_items =
-            crate::signals::get_recent_items(&pool, user_id, params.property_id, 5).await?;
-        resolve_entities_batch(&pool, params.property_id, recent_items).await
+            crate::signals::get_recent_items(&pool, user_id, &params.property_id, 5).await?;
+        resolve_entities_batch(&pool, &params.property_id, recent_items).await
     } else {
         vec![]
     };
@@ -224,14 +224,14 @@ pub async fn select(
     Json(req): Json<SelectRequest>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &req.property_id.to_string()).await?;
+    require_property_access(&pool, &user, &req.property_id).await?;
 
     record_selection(
         &pool,
         req.user_id,
-        req.property_id,
+        &req.property_id,
         &req.query,
-        req.selected_id,
+        &req.selected_id,
         &req.selected_type,
     )
     .await?;
@@ -240,9 +240,9 @@ pub async fn select(
     record_access(
         &pool,
         req.user_id,
-        req.property_id,
+        &req.property_id,
         &req.selected_type,
-        req.selected_id,
+        &req.selected_id,
         "search_click",
     )
     .await?;
@@ -257,14 +257,14 @@ pub async fn access(
     Json(req): Json<AccessRequest>,
 ) -> Result<impl IntoResponse, LauncherError> {
     // Verify user has access to this property
-    require_property_access(&pool, &user, &req.property_id.to_string()).await?;
+    require_property_access(&pool, &user, &req.property_id).await?;
 
     record_access(
         &pool,
         req.user_id,
-        req.property_id,
+        &req.property_id,
         &req.entity_type,
-        req.entity_id,
+        &req.entity_id,
         &req.access_type,
     )
     .await?;

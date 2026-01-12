@@ -11,7 +11,7 @@ use crate::search::{PropertySignals, UserSignals};
 pub async fn load_user_signals(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: Uuid,
+    property_id: &str,
 ) -> Result<UserSignals, sqlx::Error> {
     // Load recent accesses with time since access
     let recent = sqlx::query_as::<_, (Uuid, String, i64)>(
@@ -64,7 +64,7 @@ pub async fn load_user_signals(
 /// Load property-wide trending signals.
 pub async fn load_property_signals(
     pool: &PgPool,
-    property_id: Uuid,
+    property_id: &str,
 ) -> Result<PropertySignals, sqlx::Error> {
     let trending = sqlx::query_as::<_, (Uuid, String, i64)>(
         r#"
@@ -92,7 +92,7 @@ pub async fn load_property_signals(
 pub async fn record_search(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
     result_count: i32,
 ) -> Result<Uuid, sqlx::Error> {
@@ -117,9 +117,9 @@ pub async fn record_search(
 pub async fn record_selection(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: Uuid,
+    property_id: &str,
     query: &str,
-    selected_id: Uuid,
+    selected_id: &str,
     selected_type: &str,
 ) -> Result<(), sqlx::Error> {
     // Update the most recent search with this query
@@ -150,9 +150,9 @@ pub async fn record_selection(
 pub async fn record_access(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: Uuid,
+    property_id: &str,
     entity_type: &str,
-    entity_id: Uuid,
+    entity_id: &str,
     access_type: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -176,10 +176,10 @@ pub async fn record_access(
 pub async fn get_recent_items(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: Uuid,
+    property_id: &str,
     limit: i32,
-) -> Result<Vec<(Uuid, String)>, sqlx::Error> {
-    let items = sqlx::query_as::<_, (Uuid, String)>(
+) -> Result<Vec<(String, String)>, sqlx::Error> {
+    let items = sqlx::query_as::<_, (String, String)>(
         r#"
         SELECT DISTINCT ON (entity_id, entity_type)
             entity_id,
