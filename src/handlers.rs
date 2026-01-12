@@ -12,7 +12,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::{
-    commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand},
+    commands::{filter_commands, get_commands, get_quick_actions, LauncherCommand, LauncherEntityRefType},
     error::LauncherError,
     search::{apply_ranking, search_all, EntityType, RankingWeights, SearchResult, UserRole},
     signals::{load_property_signals, load_user_signals, record_access, record_selection},
@@ -85,6 +85,35 @@ pub struct AccessRequest {
     pub access_type: String,
     pub property_id: String,
     pub user_id: Uuid,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ParamSuggestParams {
+    pub param_type: String,
+    pub query: String,
+    pub property_id: String,
+    #[serde(default = "default_param_limit")]
+    pub limit: i32,
+}
+
+fn default_param_limit() -> i32 {
+    8
+}
+
+#[derive(Debug, Serialize)]
+pub struct ParamSuggestion {
+    pub value: String,
+    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subtitle: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    pub score: f64,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ParamSuggestResponse {
+    pub suggestions: Vec<ParamSuggestion>,
 }
 
 // =============================================================================
