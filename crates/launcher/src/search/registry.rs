@@ -12,9 +12,10 @@ use std::time::Duration;
 use super::models::SearchResult;
 use super::provider::SearchProvider;
 
-/// Default timeout for each provider (40ms).
-/// Fast enough for responsive UX, long enough for simple queries.
-const PROVIDER_TIMEOUT_MS: u64 = 40;
+/// Default timeout for each provider (500ms).
+/// Allows time for SQL queries with JOINs and fuzzy matching while
+/// still maintaining responsive UX. The frontend already debounces 150ms.
+const PROVIDER_TIMEOUT_MS: u64 = 500;
 
 #[derive(Debug, Default)]
 pub struct SearchRegistry {

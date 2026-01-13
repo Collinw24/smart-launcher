@@ -184,6 +184,22 @@ pub fn get_deep_paths(entity_type: EntityType) -> Vec<DeepPath> {
                 action: None,
             },
         ],
+        EntityType::Prospect => vec![
+            DeepPath {
+                label: "Activity",
+                icon: "activity",
+                path: "?tab=activity",
+                is_action: false,
+                action: None,
+            },
+            DeepPath {
+                label: "Convert to Resident",
+                icon: "user-check",
+                path: "#convert",
+                is_action: true,
+                action: Some("convert_prospect"),
+            },
+        ],
     }
 }
 

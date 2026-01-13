@@ -20,6 +20,7 @@ pub mod providers;
 mod queries;
 mod ranking;
 mod registry;
+mod tantivy;
 
 pub use deep_paths::*;
 pub use grouping::*;
@@ -28,3 +29,4 @@ pub use provider::*;
 pub use queries::*;
 pub use ranking::*;
 pub use registry::*;
+pub use tantivy::TantivyService;

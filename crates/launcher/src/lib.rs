@@ -52,7 +52,7 @@ pub mod signals;
 
 mod handlers;
 
-use search::{SearchRegistry, TantivyService, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider, TeamSearchProvider}};
+use crate::search::{SearchRegistry, TantivyService, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider, TeamSearchProvider}};
 
 /// Create the default search registry with all built-in providers.
 pub fn create_search_registry() -> SearchRegistry {

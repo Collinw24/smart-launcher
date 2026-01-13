@@ -120,6 +120,12 @@ impl UserRole {
             (UserRole::Enforcement, EntityType::TeamMember) => 0.2,
             (UserRole::Maintenance, EntityType::TeamMember) => 0.2,
 
+            // Prospects - leasing agents care most
+            (UserRole::Leasing, EntityType::Prospect) => 1.0,
+            (UserRole::PropertyAdmin, EntityType::Prospect) => 0.7,
+            (UserRole::Enforcement, EntityType::Prospect) => 0.2,
+            (UserRole::Maintenance, EntityType::Prospect) => 0.2,
+
             (UserRole::SuperAdmin, EntityType::Setting) => 0.9,
             (UserRole::SuperAdmin, _) => 0.7,
         }

@@ -36,6 +36,7 @@ impl EntityType {
             EntityType::Command => "Commands",
             EntityType::Lease => "Leases",
             EntityType::TeamMember => "Team Members",
+            EntityType::Prospect => "Prospects",
         }
     }
 }

@@ -19,7 +19,7 @@ pub async fn get_related_entities(
         EntityType::Person => get_person_relations(pool, property_id, entity_id).await,
         EntityType::Vehicle => get_vehicle_relations(pool, entity_id).await,
         EntityType::Pass => get_pass_relations(pool, property_id, entity_id).await,
-        EntityType::GuestPass | EntityType::Setting | EntityType::Command | EntityType::Lease | EntityType::TeamMember => vec![],
+        EntityType::GuestPass | EntityType::Setting | EntityType::Command | EntityType::Lease | EntityType::TeamMember | EntityType::Prospect => vec![],
     }
 }
 

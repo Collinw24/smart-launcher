@@ -16,6 +16,7 @@ pub enum EntityType {
     Command,
     Lease,
     TeamMember,
+    Prospect,
 }
 
 impl EntityType {
@@ -30,6 +31,7 @@ impl EntityType {
             EntityType::Command => "terminal",
             EntityType::Lease => "file-text",
             EntityType::TeamMember => "users",
+            EntityType::Prospect => "user-plus",
         }
     }
 
@@ -44,6 +46,7 @@ impl EntityType {
             EntityType::Command => "command",
             EntityType::Lease => "lease",
             EntityType::TeamMember => "team_member",
+            EntityType::Prospect => "prospect",
         }
     }
 }
