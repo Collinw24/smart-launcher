@@ -117,8 +117,19 @@ smart-launcher/
 ├── crates/
 │   ├── core/           # Module traits, auth, permissions
 │   ├── search/         # Tantivy full-text search engine
-│   └── launcher/       # Main launcher: intent, ranking, handlers
-└── web/                # React component library
+│   ├── launcher/       # Main launcher: intent, ranking, handlers
+│   └── nlu/            # AI command parsing (LLM providers, actions)
+├── web/                # React component library
+│   └── src/
+│       ├── smart-launcher.tsx    # Main command palette
+│       ├── components/           # Animation & UI components
+│       │   ├── ekg-waveform.tsx  # Animated waveform charts
+│       │   ├── pulse-indicator.tsx # Status indicators
+│       │   ├── glass-card.tsx    # Glassmorphism cards
+│       │   └── nl-command-panel.tsx # AI command interface
+│       └── styles/               # CSS variables for theming
+└── examples/
+    └── crm/            # Reference implementation (property mgmt)
 ```
 
 ### Basic Integration
@@ -360,6 +371,36 @@ Smart Launcher adapts to any domain. Here's what queries look like across indust
 | `crates/core` | Module traits, authentication, permissions, event bus |
 | `crates/search` | Tantivy wrapper, schema management, query parsing |
 | `crates/launcher` | Intent detection, ranking, handlers, adaptive learning |
+| `crates/nlu` | AI command parsing, LLM provider abstraction, action execution |
+
+### NLU (Natural Language Understanding)
+
+The NLU crate enables AI-powered command interfaces:
+
+```rust
+use nlu::{ActionRegistry, ProviderRegistry, ParseResponse};
+
+// Register your LLM provider (Claude, OpenAI, Ollama)
+let mut providers = ProviderRegistry::new();
+providers.register(Arc::new(ClaudeProvider::new(api_key)));
+
+// Register your domain actions
+let mut actions = ActionRegistry::new();
+actions.register(Arc::new(CreateOrderAction));
+actions.register(Arc::new(SendEmailAction));
+
+// Parse natural language commands
+let parsed: ParseResponse = provider.parse_command(
+    system_prompt,
+    "Send a reminder to customer John about invoice 4521"
+).await?;
+
+// Execute the action plan
+for step in parsed.plan.steps {
+    let action = actions.get(&step.action_id)?;
+    let result = action.execute(&step.params, &context, &pool).await?;
+}
+```
 
 ---
 
@@ -503,8 +544,9 @@ Response:
 - [x] WebSocket prefetch
 
 ### In Progress
-- [ ] Configuration-driven entity types
-- [ ] Generic provider examples (not domain-specific)
+- [x] Configuration-driven entity types (string-based, not enums)
+- [x] Generic provider examples moved to examples/
+- [x] NLU crate for AI-powered commands
 - [ ] Plugin system for custom commands
 
 ### Planned

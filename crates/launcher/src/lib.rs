@@ -1,41 +1,59 @@
-//! Smart Launcher Module
+//! Smart Launcher - Intelligent Command Palette Framework
 //!
-//! A Spotlight/Alfred-style intelligent command palette for the Apartment CRM.
+//! A Spotlight/Alfred-style intelligent command palette that learns from user behavior.
 //!
 //! ## Features
-//! - Universal search across all entity types (units, persons, vehicles, passes)
-//! - Smart ranking based on user behavior, property trends, and role relevance
-//! - Zero-state suggestions (recent items, suggested items)
-//! - Command palette for quick actions
-//! - Action grammar: `"204 /note Leaking faucet"` → entity + action + payload
 //!
-//! ## Architecture
+//! - **Universal Search**: Federated search across any entity types you define
+//! - **Adaptive Ranking**: Multi-signal ranking that learns from user behavior
+//! - **Intent Detection**: Natural language query understanding
+//! - **Zero-State Suggestions**: Smart suggestions when the launcher opens
+//! - **Action Grammar**: `"204 /note Leaking faucet"` → entity + action + payload
 //!
-//! The launcher is implemented as a full module that learns from user behavior
-//! to provide increasingly personalized search results. It tracks:
-//! - Search queries and selections
-//! - Entity access patterns
-//! - Property-wide trends
+//! ## Quick Start
 //!
-//! This data powers a ranking algorithm that considers:
-//! - Frecency (40%): Firefox/VS Code-style combined recency+frequency
-//! - Trending (8%): Items popular across the property
-//! - Role relevance (12%): Items matching user's role
-//! - Text match quality (25%): How well the query matches
-//! - Session context (10%): What the user is currently working on
-//! - Temporal (5%): Time-of-day patterns
+//! ```ignore
+//! use launcher::{SearchRegistry, SearchProvider, LauncherState};
+//!
+//! // 1. Implement SearchProvider for your entities
+//! #[derive(Debug)]
+//! struct ProductProvider;
+//!
+//! #[async_trait]
+//! impl SearchProvider for ProductProvider {
+//!     fn module_id(&self) -> &'static str { "products" }
+//!     fn entity_types(&self) -> Vec<String> { vec!["product".into()] }
+//!
+//!     async fn search(&self, pool: &PgPool, scope_id: &str, query: &str, limit: i32)
+//!         -> Result<Vec<SearchResult>, LauncherError> {
+//!         // Your search implementation
+//!         Ok(vec![])
+//!     }
+//! }
+//!
+//! // 2. Register your providers
+//! let mut registry = SearchRegistry::new();
+//! registry.register(Arc::new(ProductProvider));
+//!
+//! // 3. Create the launcher router
+//! let router = launcher::router();
+//! ```
+//!
+//! ## Ranking Algorithm
+//!
+//! The launcher uses a multi-signal ranking algorithm:
+//!
+//! - **Frecency (40%)**: Firefox/VS Code-style combined recency+frequency
+//! - **Text Match (25%)**: How well the query matches the result
+//! - **Role Relevance (12%)**: Items matching user's role preferences
+//! - **Session Context (10%)**: What the user is currently working on
+//! - **Trending (8%)**: Items popular across the scope/organization
+//! - **Temporal (5%)**: Time-of-day patterns
 
-use async_trait::async_trait;
 use axum::extract::FromRef;
 use axum::{routing::{get, post}, Router};
 use sqlx::PgPool;
 use std::sync::Arc;
-
-use crm_core::{
-    DashboardCard, EntityDefinition, EventDefinition, JobDefinition, JobError, JobResult,
-    JobTrigger, MetricDefinition, Module, ModuleError, NavigationEntry, Permission,
-    QuickAction, RoleDefaults, RouteDefinition, SettingSection,
-};
 
 pub mod adaptive;
 pub mod cache;
@@ -52,24 +70,22 @@ pub mod signals;
 
 mod handlers;
 
-use crate::search::{SearchRegistry, TantivyService, providers::{CoreSearchProvider, LeasingSearchProvider, ParkingSearchProvider, TeamSearchProvider}};
+pub use error::LauncherError;
+pub use search::{
+    SearchProvider, SearchRegistry, SearchResult, SearchParams, SearchResponse,
+    SuggestionsParams, SuggestionsResponse, MatchType, DeepPath, TantivyService,
+};
+pub use commands::LauncherCommand;
 
-/// Create the default search registry with all built-in providers.
-pub fn create_search_registry() -> SearchRegistry {
-    let mut registry = SearchRegistry::new();
-    registry.register(Arc::new(CoreSearchProvider::new()));
-    registry.register(Arc::new(ParkingSearchProvider::new()));
-    registry.register(Arc::new(LeasingSearchProvider::new()));
-    registry.register(Arc::new(TeamSearchProvider::new()));
-    registry
-}
-
-/// Combined state for launcher handlers (pool + cache for adaptive learning + search).
+/// Combined state for launcher handlers.
+///
+/// Contains the database pool, adaptive learning cache, and search index.
 #[derive(Clone)]
 pub struct LauncherState {
     pub pool: PgPool,
     pub cache: cache::Cache,
     pub tantivy: Arc<TantivyService>,
+    pub registry: Arc<SearchRegistry>,
 }
 
 impl FromRef<LauncherState> for PgPool {
@@ -90,220 +106,21 @@ impl FromRef<LauncherState> for Arc<TantivyService> {
     }
 }
 
-/// The Smart Launcher module.
-pub struct LauncherModule;
-
-#[async_trait]
-impl Module for LauncherModule {
-    // =========================================================================
-    // METADATA
-    // =========================================================================
-
-    fn id(&self) -> &'static str {
-        "launcher"
-    }
-
-    fn name(&self) -> &'static str {
-        "Smart Launcher"
-    }
-
-    fn version(&self) -> &'static str {
-        env!("CARGO_PKG_VERSION")
-    }
-
-    fn description(&self) -> &'static str {
-        "Intelligent search and command palette"
-    }
-
-    // =========================================================================
-    // 1. DOMAIN ENTITIES
-    // =========================================================================
-
-    fn entities(&self) -> Vec<EntityDefinition> {
-        // The launcher uses tables for learning but doesn't own domain entities
-        // that users interact with directly
-        vec![]
-    }
-
-    // =========================================================================
-    // 2. PERMISSIONS
-    // =========================================================================
-
-    fn permissions(&self) -> Vec<Permission> {
-        vec![
-            Permission {
-                key: "launcher.search",
-                description: "Use the smart launcher search",
-                group: "Launcher",
-            },
-            Permission {
-                key: "launcher.commands",
-                description: "Execute launcher commands",
-                group: "Launcher",
-            },
-        ]
-    }
-
-    fn role_defaults(&self) -> RoleDefaults {
-        RoleDefaults::all(vec!["launcher.search", "launcher.commands"])
-    }
-
-    // =========================================================================
-    // 3. UI ROUTES
-    // =========================================================================
-
-    fn routes(&self) -> Vec<RouteDefinition> {
-        // Launcher is a global component, not a page route
-        vec![]
-    }
-
-    // =========================================================================
-    // 4. NAVIGATION + QUICK ACTIONS
-    // =========================================================================
-
-    fn navigation(&self) -> Option<NavigationEntry> {
-        // Launcher is accessed via Cmd+K, not navigation
-        None
-    }
-
-    fn quick_actions(&self) -> Vec<QuickAction> {
-        // Quick actions are dynamically generated based on user permissions
-        vec![]
-    }
-
-    fn dashboard_cards(&self) -> Vec<DashboardCard> {
-        // Launcher doesn't have dashboard cards
-        vec![]
-    }
-
-    // =========================================================================
-    // 5. DOMAIN EVENTS
-    // =========================================================================
-
-    fn events(&self) -> Vec<EventDefinition> {
-        vec![
-            EventDefinition {
-                key: "launcher.search",
-                description: "User performed a search",
-                payload: vec![],
-                timeline_message: None,
-            },
-            EventDefinition {
-                key: "launcher.select",
-                description: "User selected a search result",
-                payload: vec![],
-                timeline_message: None,
-            },
-        ]
-    }
-
-    // =========================================================================
-    // 6. SETTINGS
-    // =========================================================================
-
-    fn settings(&self) -> Vec<SettingSection> {
-        // Launcher settings could include personalization preferences
-        vec![]
-    }
-
-    // =========================================================================
-    // 7. API SURFACE
-    // =========================================================================
-
-    fn api_router(&self, pool: PgPool) -> Router {
-        let redis_url = std::env::var("REDIS_URL").ok();
-        let cache = futures::executor::block_on(cache::Cache::new(redis_url.as_deref()));
-        let tantivy = Arc::new(TantivyService::new());
-        let state = LauncherState { pool, cache, tantivy };
-        router().with_state(state)
-    }
-
-    // =========================================================================
-    // 8. BACKGROUND JOBS
-    // =========================================================================
-
-    fn jobs(&self) -> Vec<JobDefinition> {
-        vec![
-            JobDefinition {
-                id: "launcher.aggregate-role-stats",
-                description: "Aggregate per-role entity preferences from access logs",
-                trigger: JobTrigger::Scheduled { cron: "0 3 * * *" },
-            },
-            JobDefinition {
-                id: "launcher.decay-trending",
-                description: "Apply time decay to trending scores",
-                trigger: JobTrigger::Scheduled { cron: "0 * * * *" },
-            },
-            JobDefinition {
-                id: "launcher.cleanup-signals",
-                description: "Clean up old adaptive signals",
-                trigger: JobTrigger::Scheduled { cron: "0 4 * * 0" },
-            },
-            JobDefinition {
-                id: "launcher.reindex-search",
-                description: "Rebuild Tantivy search indices for all properties",
-                trigger: JobTrigger::Manual,
-            },
-        ]
-    }
-
-    async fn run_job(&self, job_id: &str, pool: &PgPool) -> Result<JobResult, JobError> {
-        let redis_url = std::env::var("REDIS_URL").ok();
-        let cache = cache::Cache::new(redis_url.as_deref()).await;
-
-        match job_id {
-            "launcher.aggregate-role-stats" => {
-                adaptive::jobs::aggregate_role_stats(pool, &cache).await
-            }
-            "launcher.decay-trending" => {
-                adaptive::jobs::decay_trending(pool, &cache).await
-            }
-            "launcher.cleanup-signals" => {
-                adaptive::jobs::cleanup_old_signals(&cache).await
-            }
-            "launcher.reindex-search" => {
-                // Reindex is triggered via API endpoint since TantivyService is in-memory
-                // and needs to be the same instance used by handlers
-                Ok(JobResult {
-                    success: true,
-                    items_processed: 0,
-                    message: Some("Use POST /launcher/reindex to trigger reindexing".to_string()),
-                    duration_ms: 0,
-                })
-            }
-            _ => Err(JobError::NotFound(format!(
-                "Job '{}' not found in launcher module",
-                job_id
-            ))),
-        }
-    }
-
-    // =========================================================================
-    // 9. METRICS
-    // =========================================================================
-
-    fn metrics(&self) -> Vec<MetricDefinition> {
-        // Could track search performance metrics
-        vec![]
-    }
-
-    // =========================================================================
-    // 10. LIFECYCLE
-    // =========================================================================
-
-    async fn on_register(&self, _pool: &PgPool) -> Result<(), ModuleError> {
-        tracing::info!("Smart Launcher module registered");
-        Ok(())
-    }
-
-    async fn on_shutdown(&self) -> Result<(), ModuleError> {
-        tracing::info!("Smart Launcher module shutting down");
-        Ok(())
+impl FromRef<LauncherState> for Arc<SearchRegistry> {
+    fn from_ref(state: &LauncherState) -> Self {
+        state.registry.clone()
     }
 }
 
-/// Create the launcher module router.
-/// Returns a router that requires LauncherState (pool + cache for adaptive learning).
+/// Create the launcher API router.
+///
+/// The router provides these endpoints:
+///
+/// - `GET /search` - Search across all registered providers
+/// - `GET /suggestions` - Get zero-state suggestions
+/// - `POST /select` - Record a selection for learning
+/// - `POST /access` - Record an entity access for learning
+/// - `GET /ws` - WebSocket for real-time prefetching
 pub fn router() -> Router<LauncherState> {
     Router::new()
         .route("/search", get(handlers::search))
@@ -317,4 +134,36 @@ pub fn router() -> Router<LauncherState> {
         .route("/index-status", get(handlers::index_status))
         .route("/sync-entity", post(handlers::sync_entity))
         .route("/ws", get(prefetch::ws_handler))
+}
+
+/// Create launcher state with the provided registry and database pool.
+///
+/// # Example
+///
+/// ```ignore
+/// let mut registry = SearchRegistry::new();
+/// registry.register(Arc::new(MyProvider));
+///
+/// let state = launcher::create_state(pool, registry).await;
+/// let app = launcher::router().with_state(state);
+/// ```
+pub async fn create_state(pool: PgPool, registry: SearchRegistry) -> LauncherState {
+    let redis_url = std::env::var("REDIS_URL").ok();
+    let cache = cache::Cache::new(redis_url.as_deref()).await;
+    let tantivy = Arc::new(TantivyService::new());
+
+    LauncherState {
+        pool,
+        cache,
+        tantivy,
+        registry: Arc::new(registry),
+    }
+}
+
+/// Create a launcher router with the provided state.
+///
+/// This is a convenience function that creates the router and applies state.
+pub async fn create_router(pool: PgPool, registry: SearchRegistry) -> Router {
+    let state = create_state(pool, registry).await;
+    router().with_state(state)
 }

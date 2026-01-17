@@ -57,7 +57,7 @@ impl SearchRegistry {
     pub async fn search_all(
         &self,
         pool: &PgPool,
-        property_id: &str,
+        scope_id: &str,
         query: &str,
         limit_per_provider: i32,
     ) -> Vec<SearchResult> {
@@ -68,7 +68,7 @@ impl SearchRegistry {
             .iter()
             .map(|p| {
                 let pool = pool.clone();
-                let property_id = property_id.to_string();
+                let scope_id = scope_id.to_string();
                 let query = query.to_string();
                 let provider = Arc::clone(p);
                 let module_id = provider.module_id().to_string();
@@ -76,7 +76,7 @@ impl SearchRegistry {
                 async move {
                     let result = tokio::time::timeout(
                         timeout,
-                        provider.search(&pool, &property_id, &query, limit_per_provider),
+                        provider.search(&pool, &scope_id, &query, limit_per_provider),
                     )
                     .await;
 
@@ -125,7 +125,7 @@ impl SearchRegistry {
     pub async fn search_all_extended(
         &self,
         pool: &PgPool,
-        property_id: &str,
+        scope_id: &str,
         query: &str,
         limit_per_provider: i32,
         timeout: Duration,
@@ -135,14 +135,14 @@ impl SearchRegistry {
             .iter()
             .map(|p| {
                 let pool = pool.clone();
-                let property_id = property_id.to_string();
+                let scope_id = scope_id.to_string();
                 let query = query.to_string();
                 let provider = Arc::clone(p);
 
                 async move {
                     tokio::time::timeout(
                         timeout,
-                        provider.search(&pool, &property_id, &query, limit_per_provider),
+                        provider.search(&pool, &scope_id, &query, limit_per_provider),
                     )
                     .await
                 }

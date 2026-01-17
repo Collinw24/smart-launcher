@@ -1,0 +1,49 @@
+/**
+ * Smart Launcher CSS Variables
+ *
+ * Include this file in your project to enable the full animation system.
+ * You can override any of these values to match your brand colors.
+ */
+
+:root {
+  /* Primary pulse colors */
+  --pulse-blue: #3b82f6;
+  --pulse-blue-glow: rgba(59, 130, 246, 0.4);
+
+  /* Vital/health indicators */
+  --vital-green: #22c55e;
+  --vital-green-glow: rgba(34, 197, 94, 0.4);
+
+  /* Energy/activity colors */
+  --energy-purple: #a855f7;
+  --energy-purple-glow: rgba(168, 85, 247, 0.4);
+
+  /* Alert/warning colors */
+  --alert-coral: #f87171;
+  --alert-coral-glow: rgba(248, 113, 113, 0.4);
+
+  /* Attention/caution colors */
+  --amber-glow: #fbbf24;
+  --amber-glow-glow: rgba(251, 191, 36, 0.4);
+
+  /* Glass morphism */
+  --glass-bg: rgba(255, 255, 255, 0.8);
+  --glass-border: rgba(255, 255, 255, 0.2);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.1);
+}
+
+/* Dark mode overrides */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --glass-bg: rgba(17, 24, 39, 0.8);
+    --glass-border: rgba(255, 255, 255, 0.1);
+    --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* Optional: Tailwind dark mode class support */
+.dark {
+  --glass-bg: rgba(17, 24, 39, 0.8);
+  --glass-border: rgba(255, 255, 255, 0.1);
+  --glass-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
+}

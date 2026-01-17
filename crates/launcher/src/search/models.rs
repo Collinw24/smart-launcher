@@ -1,83 +1,49 @@
 //! Search models and types.
+//!
+//! This module provides generic search types that work with any entity type.
+//! Entity types are represented as strings, allowing platform-specific
+//! implementations to define their own entity types.
 
 use serde::{Deserialize, Serialize};
-use sqlx::FromRow;
+use std::collections::HashMap;
 
-/// Supported entity types for search.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
-#[serde(rename_all = "snake_case")]
-pub enum EntityType {
-    Unit,
-    Person,
-    Vehicle,
-    Pass,
-    GuestPass,
-    Setting,
-    Command,
-    Lease,
-    TeamMember,
-    Prospect,
-}
-
-impl EntityType {
-    pub fn icon(&self) -> &'static str {
-        match self {
-            EntityType::Unit => "home",
-            EntityType::Person => "user",
-            EntityType::Vehicle => "car",
-            EntityType::Pass => "ticket",
-            EntityType::GuestPass => "clock",
-            EntityType::Setting => "settings",
-            EntityType::Command => "terminal",
-            EntityType::Lease => "file-text",
-            EntityType::TeamMember => "users",
-            EntityType::Prospect => "user-plus",
-        }
-    }
-
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            EntityType::Unit => "unit",
-            EntityType::Person => "person",
-            EntityType::Vehicle => "vehicle",
-            EntityType::Pass => "pass",
-            EntityType::GuestPass => "guest_pass",
-            EntityType::Setting => "setting",
-            EntityType::Command => "command",
-            EntityType::Lease => "lease",
-            EntityType::TeamMember => "team_member",
-            EntityType::Prospect => "prospect",
-        }
-    }
+/// Entity type configuration.
+/// Allows platforms to define their own entity types with icons and paths.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntityTypeConfig {
+    pub id: String,
+    pub icon: String,
+    pub base_path: String,
+    pub display_name: String,
 }
 
 /// A deep path into an entity - a specific tab, action, or view.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeepPath {
     /// Display label (e.g., "Vehicles", "Issue Pass")
-    pub label: &'static str,
+    pub label: String,
     /// Icon name
-    pub icon: &'static str,
+    pub icon: String,
     /// Path suffix to append to entity href (e.g., "?tab=vehicles")
-    pub path: &'static str,
+    pub path: String,
     /// Whether this is an action (opens modal) vs navigation
     #[serde(default)]
     pub is_action: bool,
     /// Action type if is_action is true (e.g., "issue_guest_pass")
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub action: Option<&'static str>,
+    pub action: Option<String>,
 }
 
 /// A single search result.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SearchResult {
     pub id: String,
     #[serde(rename = "type")]
-    pub entity_type: EntityType,
+    pub entity_type: String,
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub subtitle: Option<String>,
-    pub icon: &'static str,
+    pub icon: String,
     pub href: String,
     pub score: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -88,10 +54,80 @@ pub struct SearchResult {
     /// Context hint - why this result is relevant right now
     #[serde(skip_serializing_if = "Option::is_none")]
     pub context_hint: Option<String>,
+    /// Additional metadata for platform-specific needs
+    #[serde(skip_serializing_if = "HashMap::is_empty", default)]
+    pub metadata: HashMap<String, serde_json::Value>,
+}
+
+impl SearchResult {
+    /// Create a new search result with required fields.
+    pub fn new(
+        id: impl Into<String>,
+        entity_type: impl Into<String>,
+        title: impl Into<String>,
+        href: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            entity_type: entity_type.into(),
+            title: title.into(),
+            subtitle: None,
+            icon: "file".into(),
+            href: href.into(),
+            score: 0.5,
+            match_reason: None,
+            deep_paths: vec![],
+            context_hint: None,
+            metadata: HashMap::new(),
+        }
+    }
+
+    /// Builder method to set subtitle.
+    pub fn with_subtitle(mut self, subtitle: impl Into<String>) -> Self {
+        self.subtitle = Some(subtitle.into());
+        self
+    }
+
+    /// Builder method to set icon.
+    pub fn with_icon(mut self, icon: impl Into<String>) -> Self {
+        self.icon = icon.into();
+        self
+    }
+
+    /// Builder method to set score.
+    pub fn with_score(mut self, score: f64) -> Self {
+        self.score = score;
+        self
+    }
+
+    /// Builder method to set match reason.
+    pub fn with_match_reason(mut self, reason: impl Into<String>) -> Self {
+        self.match_reason = Some(reason.into());
+        self
+    }
+
+    /// Builder method to add deep paths.
+    pub fn with_deep_paths(mut self, paths: Vec<DeepPath>) -> Self {
+        self.deep_paths = paths;
+        self
+    }
+
+    /// Builder method to set context hint.
+    pub fn with_context_hint(mut self, hint: impl Into<String>) -> Self {
+        self.context_hint = Some(hint.into());
+        self
+    }
+
+    /// Builder method to add metadata.
+    pub fn with_metadata(mut self, key: impl Into<String>, value: serde_json::Value) -> Self {
+        self.metadata.insert(key.into(), value);
+        self
+    }
 }
 
 /// Match type for ranking.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum MatchType {
     Exact,
     Prefix,
@@ -119,13 +155,23 @@ impl MatchType {
     }
 }
 
+impl Default for MatchType {
+    fn default() -> Self {
+        MatchType::Prefix
+    }
+}
+
 /// Search request parameters.
 #[derive(Debug, Deserialize)]
 pub struct SearchParams {
     pub q: String,
-    pub property_id: String,
+    /// Scope ID (e.g., property_id, org_id, tenant_id)
+    #[serde(alias = "property_id", alias = "org_id", alias = "tenant_id")]
+    pub scope_id: String,
+    /// Filter by entity types
     #[serde(default)]
     pub types: Option<Vec<String>>,
+    /// Maximum results per provider
     #[serde(default = "default_limit")]
     pub limit: i32,
 }
@@ -135,7 +181,7 @@ fn default_limit() -> i32 {
 }
 
 /// Search response metadata.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct SearchMeta {
     pub query: String,
     pub duration_ms: u64,
@@ -144,7 +190,7 @@ pub struct SearchMeta {
 }
 
 /// Action context when query includes an action (e.g., "204 /note Leaking faucet").
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionContext {
     pub action: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -166,7 +212,8 @@ pub struct SearchResponse {
 /// Suggestions request parameters.
 #[derive(Debug, Deserialize)]
 pub struct SuggestionsParams {
-    pub property_id: String,
+    #[serde(alias = "property_id", alias = "org_id", alias = "tenant_id")]
+    pub scope_id: String,
 }
 
 /// Zero-state suggestions response.
@@ -177,224 +224,31 @@ pub struct SuggestionsResponse {
     pub quick_actions: Vec<super::super::commands::LauncherCommand>,
 }
 
-// Database row types
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-#[derive(Debug, FromRow)]
-pub struct UnitRow {
-    pub id: String,
-    pub label: String,
-    pub property_name: Option<String>,
-    pub resident_count: Option<i64>,
-    pub match_type: Option<String>,
-}
+    #[test]
+    fn test_search_result_builder() {
+        let result = SearchResult::new("123", "product", "Widget", "/products/123")
+            .with_subtitle("A great widget")
+            .with_icon("package")
+            .with_score(0.95)
+            .with_match_reason("exact");
 
-#[derive(Debug, FromRow)]
-pub struct PersonRow {
-    pub id: String,
-    pub first_name: String,
-    pub last_name: String,
-    pub full_name: Option<String>,
-    pub email: Option<String>,
-    pub person_type: String,
-    pub unit_label: Option<String>,
-    pub match_type: Option<String>,
-}
-
-#[derive(Debug, FromRow)]
-pub struct VehicleRow {
-    pub id: String,
-    pub plate: String,
-    pub make: Option<String>,
-    pub model: Option<String>,
-    pub color: Option<String>,
-    pub unit_label: Option<String>,
-    pub match_type: Option<String>,
-}
-
-#[derive(Debug, FromRow)]
-pub struct PassRow {
-    pub id: String,
-    pub pass_code: String,
-    pub category: String,
-    pub status: String,
-    pub unit_label: Option<String>,
-    pub match_type: Option<String>,
-}
-
-// Conversions
-
-impl From<UnitRow> for SearchResult {
-    fn from(row: UnitRow) -> Self {
-        let match_type = row.match_type.as_deref().unwrap_or("prefix");
-        let subtitle = match (row.property_name, row.resident_count) {
-            (Some(prop), Some(count)) if count > 0 => {
-                Some(format!("{} - {} resident{}", prop, count, if count == 1 { "" } else { "s" }))
-            }
-            (Some(prop), _) => Some(prop),
-            _ => None,
-        };
-        let href = format!("/units/{}", row.id);
-        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Unit);
-
-        SearchResult {
-            id: row.id,
-            entity_type: EntityType::Unit,
-            title: format!("Unit {}", row.label),
-            subtitle,
-            icon: EntityType::Unit.icon(),
-            href,
-            score: MatchType::Prefix.base_score(),
-            match_reason: Some(match_type.to_string()),
-            deep_paths,
-            context_hint: None,
-        }
+        assert_eq!(result.id, "123");
+        assert_eq!(result.entity_type, "product");
+        assert_eq!(result.title, "Widget");
+        assert_eq!(result.subtitle, Some("A great widget".to_string()));
+        assert_eq!(result.icon, "package");
+        assert_eq!(result.score, 0.95);
     }
-}
 
-impl From<PersonRow> for SearchResult {
-    fn from(row: PersonRow) -> Self {
-        let match_type = row.match_type.as_deref().unwrap_or("prefix");
-        let subtitle = match (&row.unit_label, row.person_type.as_str()) {
-            (Some(unit), "resident") => Some(format!("Resident - Unit {}", unit)),
-            (None, "resident") => Some("Resident".to_string()),
-            (_, ptype) => Some(ptype.replace('_', " ")),
-        };
-        let href = format!("/people/{}", row.id);
-        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Person);
-
-        SearchResult {
-            id: row.id,
-            entity_type: EntityType::Person,
-            title: format!("{} {}", row.first_name, row.last_name),
-            subtitle,
-            icon: EntityType::Person.icon(),
-            href,
-            score: MatchType::Prefix.base_score(),
-            match_reason: Some(match_type.to_string()),
-            deep_paths,
-            context_hint: None,
-        }
-    }
-}
-
-impl From<VehicleRow> for SearchResult {
-    fn from(row: VehicleRow) -> Self {
-        let match_type = row.match_type.as_deref().unwrap_or("prefix");
-        let subtitle = match (&row.make, &row.model, &row.unit_label) {
-            (Some(make), Some(model), Some(unit)) => Some(format!("{} {} - Unit {}", make, model, unit)),
-            (Some(make), Some(model), None) => Some(format!("{} {}", make, model)),
-            (_, _, Some(unit)) => Some(format!("Unit {}", unit)),
-            _ => None,
-        };
-        let href = format!("/parking/vehicles/{}", row.id);
-        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Vehicle);
-
-        SearchResult {
-            id: row.id,
-            entity_type: EntityType::Vehicle,
-            title: row.plate.to_uppercase(),
-            subtitle,
-            icon: EntityType::Vehicle.icon(),
-            href,
-            score: MatchType::Prefix.base_score(),
-            match_reason: Some(match_type.to_string()),
-            deep_paths,
-            context_hint: None,
-        }
-    }
-}
-
-impl From<PassRow> for SearchResult {
-    fn from(row: PassRow) -> Self {
-        let match_type = row.match_type.as_deref().unwrap_or("prefix");
-        let subtitle = match &row.unit_label {
-            Some(unit) => Some(format!("{} - Unit {}", row.category, unit)),
-            None => Some(row.category.clone()),
-        };
-        let href = format!("/parking/passes/{}", row.id);
-        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Pass);
-
-        SearchResult {
-            id: row.id,
-            entity_type: EntityType::Pass,
-            title: format!("Pass {}", row.pass_code),
-            subtitle,
-            icon: EntityType::Pass.icon(),
-            href,
-            score: MatchType::Prefix.base_score(),
-            match_reason: Some(match_type.to_string()),
-            deep_paths,
-            context_hint: None,
-        }
-    }
-}
-
-#[derive(Debug, FromRow)]
-pub struct LeaseRow {
-    pub id: String,
-    pub unit_label: String,
-    pub status: String,
-    pub lease_start: chrono::NaiveDate,
-    pub lease_end: chrono::NaiveDate,
-    pub primary_resident: Option<String>,
-    pub match_type: Option<String>,
-}
-
-impl From<LeaseRow> for SearchResult {
-    fn from(row: LeaseRow) -> Self {
-        let match_type = row.match_type.as_deref().unwrap_or("contains");
-        let status_display = row.status.replace('_', " ");
-        let subtitle = match &row.primary_resident {
-            Some(name) => Some(format!("{} - {}", status_display, name)),
-            None => Some(status_display),
-        };
-        let href = format!("/leasing/leases/{}", row.id);
-        let deep_paths = super::deep_paths::get_deep_paths(EntityType::Lease);
-
-        SearchResult {
-            id: row.id,
-            entity_type: EntityType::Lease,
-            title: format!("Lease - Unit {}", row.unit_label),
-            subtitle,
-            icon: EntityType::Lease.icon(),
-            href,
-            score: MatchType::Contains.base_score(),
-            match_reason: Some(match_type.to_string()),
-            deep_paths,
-            context_hint: None,
-        }
-    }
-}
-
-#[derive(Debug, FromRow)]
-pub struct TeamMemberRow {
-    pub id: String,
-    pub name: Option<String>,
-    pub email: String,
-    pub role: String,
-    pub match_type: Option<String>,
-}
-
-impl From<TeamMemberRow> for SearchResult {
-    fn from(row: TeamMemberRow) -> Self {
-        let match_type = row.match_type.as_deref().unwrap_or("prefix");
-        let title = row.name.unwrap_or_else(|| row.email.clone());
-        let role_display = row.role.replace('_', " ");
-        let subtitle = Some(role_display);
-        let href = format!("/settings/team/{}", row.id);
-        let deep_paths = super::deep_paths::get_deep_paths(EntityType::TeamMember);
-
-        SearchResult {
-            id: row.id,
-            entity_type: EntityType::TeamMember,
-            title,
-            subtitle,
-            icon: EntityType::TeamMember.icon(),
-            href,
-            score: MatchType::Prefix.base_score(),
-            match_reason: Some(match_type.to_string()),
-            deep_paths,
-            context_hint: None,
-        }
+    #[test]
+    fn test_match_type_scores() {
+        assert_eq!(MatchType::Exact.base_score(), 1.0);
+        assert_eq!(MatchType::Prefix.base_score(), 0.9);
+        assert_eq!(MatchType::Contains.base_score(), 0.7);
+        assert_eq!(MatchType::Fuzzy.base_score(), 0.5);
     }
 }

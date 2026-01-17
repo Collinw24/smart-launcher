@@ -9,20 +9,38 @@
 //!
 //! - `provider::SearchProvider` - Trait for modules to implement
 //! - `registry::SearchRegistry` - Collects and calls providers in parallel
-//! - `providers::*` - Built-in providers for core entities
+//! - `ranking` - Multi-signal ranking algorithm
 //! - `grouping` - Groups results when there are many matches
+//!
+//! ## Implementing a Provider
+//!
+//! ```ignore
+//! use launcher::search::{SearchProvider, SearchResult};
+//!
+//! #[derive(Debug)]
+//! pub struct MyProvider;
+//!
+//! #[async_trait]
+//! impl SearchProvider for MyProvider {
+//!     fn module_id(&self) -> &'static str { "my_module" }
+//!     fn entity_types(&self) -> Vec<String> { vec!["item".into()] }
+//!
+//!     async fn search(&self, pool: &PgPool, scope_id: &str, query: &str, limit: i32)
+//!         -> Result<Vec<SearchResult>, LauncherError> {
+//!         // Your search logic here
+//!         Ok(vec![])
+//!     }
+//! }
+//! ```
 
-mod deep_paths;
 mod grouping;
 mod models;
 mod provider;
-pub mod providers;
 mod queries;
 mod ranking;
 mod registry;
 mod tantivy;
 
-pub use deep_paths::*;
 pub use grouping::*;
 pub use models::*;
 pub use provider::*;

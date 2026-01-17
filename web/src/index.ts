@@ -3,10 +3,17 @@
 import { useCallback, useEffect, useState } from "react";
 import type { SmartLauncherConfig } from "./types";
 
+// Core Launcher
 export { SmartLauncher } from "./smart-launcher";
 export { HeroSearch } from "./hero-search";
 export { usePrefetch } from "./use-prefetch";
 export * from "./types";
+
+// Animation & UI Components
+export * from "./components";
+
+// Utilities
+export { cn } from "./utils";
 
 interface SmartLauncherProviderProps {
   children: React.ReactNode;
