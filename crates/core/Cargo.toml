@@ -1,5 +1,5 @@
 [package]
-name = "crm-core"
+name = "launcher-core"
 version = "0.1.0"
 edition = "2021"
 description = "Core module trait and types for Smart Launcher"

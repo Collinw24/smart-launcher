@@ -15,9 +15,9 @@ pub struct RoleWeights {
     pub entity_weights: HashMap<String, f64>,
 }
 
-/// Property-wide trending items from Redis sorted set.
+/// Scope-wide trending items from Redis sorted set.
 #[derive(Debug, Clone, Default)]
-pub struct PropertyTrending {
+pub struct ScopeTrending {
     pub items: Vec<(String, f64)>,
 }
 
@@ -26,7 +26,7 @@ pub struct PropertyTrending {
 pub struct AdaptiveContext {
     pub user_signals: AdaptiveUserSignals,
     pub role_weights: RoleWeights,
-    pub property_trending: PropertyTrending,
+    pub scope_trending: ScopeTrending,
     pub predicted_next_type: Option<String>,
 }
 
@@ -49,7 +49,7 @@ impl AdaptiveContext {
 
     pub fn trending_score(&self, entity_type: &str, entity_id: &str) -> f64 {
         let key = format!("{}:{}", entity_type, entity_id);
-        self.property_trending
+        self.scope_trending
             .items
             .iter()
             .find(|(k, _)| k == &key)

@@ -80,8 +80,10 @@ pub use error::LauncherError;
 pub use nlu_handlers::NluState;
 pub use search::{
     DeepPath, MatchType, SearchParams, SearchProvider, SearchRegistry, SearchResponse,
-    SearchResult, SuggestionsParams, SuggestionsResponse, TantivyService,
+    SearchResult, ScopeSignals, SuggestionsParams, SuggestionsResponse, TantivyService,
+    UserSignals,
 };
+pub use settings::{SearchableSetting, SettingsProvider, SettingsRegistry};
 
 /// Combined state for launcher handlers.
 ///

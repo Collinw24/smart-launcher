@@ -6,14 +6,14 @@ use sqlx::PgPool;
 use std::collections::HashMap;
 use uuid::Uuid;
 
-use crate::search::{PropertySignals, UserSignals};
+use crate::search::{ScopeSignals, UserSignals};
 
 /// Load user signals for frecency calculation.
 /// Returns individual access timestamps (not aggregated) for the past 30 days.
 pub async fn load_user_signals(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: &str,
+    scope_id: &str,
 ) -> Result<UserSignals, sqlx::Error> {
     let rows = sqlx::query_as::<_, (String, String, i64)>(
         r#"
@@ -23,13 +23,13 @@ pub async fn load_user_signals(
             EXTRACT(EPOCH FROM (NOW() - created_at))::bigint as seconds_ago
         FROM launcher_access_log
         WHERE user_id = $1
-          AND property_id = $2
+          AND scope_id = $2
           AND created_at > NOW() - INTERVAL '30 days'
         ORDER BY entity_id, entity_type, created_at DESC
         "#,
     )
     .bind(user_id)
-    .bind(property_id)
+    .bind(scope_id)
     .fetch_all(pool)
     .await?;
 
@@ -45,11 +45,11 @@ pub async fn load_user_signals(
     })
 }
 
-/// Load property-wide trending signals.
-pub async fn load_property_signals(
+/// Load scope-wide trending signals.
+pub async fn load_scope_signals(
     pool: &PgPool,
-    property_id: &str,
-) -> Result<PropertySignals, sqlx::Error> {
+    scope_id: &str,
+) -> Result<ScopeSignals, sqlx::Error> {
     let rows = sqlx::query_as::<_, (String, String, i64)>(
         r#"
         SELECT
@@ -57,7 +57,7 @@ pub async fn load_property_signals(
             entity_type,
             COUNT(DISTINCT user_id) as unique_users
         FROM launcher_access_log
-        WHERE property_id = $1
+        WHERE scope_id = $1
           AND created_at > NOW() - INTERVAL '7 days'
         GROUP BY entity_id, entity_type
         HAVING COUNT(DISTINCT user_id) > 1
@@ -65,7 +65,7 @@ pub async fn load_property_signals(
         LIMIT 50
         "#,
     )
-    .bind(property_id)
+    .bind(scope_id)
     .fetch_all(pool)
     .await?;
 
@@ -83,26 +83,26 @@ pub async fn load_property_signals(
         })
         .collect();
 
-    Ok(PropertySignals { trending })
+    Ok(ScopeSignals { trending })
 }
 
 /// Record a search query for learning.
 pub async fn record_search(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: &str,
+    scope_id: &str,
     query: &str,
     result_count: i32,
 ) -> Result<Uuid, sqlx::Error> {
     let id = sqlx::query_scalar::<_, Uuid>(
         r#"
-        INSERT INTO launcher_searches (user_id, property_id, query, result_count)
+        INSERT INTO launcher_searches (user_id, scope_id, query, result_count)
         VALUES ($1, $2, $3, $4)
         RETURNING id
         "#,
     )
     .bind(user_id)
-    .bind(property_id)
+    .bind(scope_id)
     .bind(query)
     .bind(result_count)
     .fetch_one(pool)
@@ -115,7 +115,7 @@ pub async fn record_search(
 pub async fn record_selection(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: &str,
+    scope_id: &str,
     query: &str,
     selected_id: &str,
     selected_type: &str,
@@ -127,14 +127,14 @@ pub async fn record_selection(
         SET selected_id = $4, selected_type = $5
         WHERE id = (
             SELECT id FROM launcher_searches
-            WHERE user_id = $1 AND property_id = $2 AND query = $3
+            WHERE user_id = $1 AND scope_id = $2 AND query = $3
             ORDER BY created_at DESC
             LIMIT 1
         )
         "#,
     )
     .bind(user_id)
-    .bind(property_id)
+    .bind(scope_id)
     .bind(query)
     .bind(selected_id)
     .bind(selected_type)
@@ -148,19 +148,19 @@ pub async fn record_selection(
 pub async fn record_access(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: &str,
+    scope_id: &str,
     entity_type: &str,
     entity_id: &str,
     access_type: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         r#"
-        INSERT INTO launcher_access_log (user_id, property_id, entity_type, entity_id, access_type)
+        INSERT INTO launcher_access_log (user_id, scope_id, entity_type, entity_id, access_type)
         VALUES ($1, $2, $3, $4, $5)
         "#,
     )
     .bind(user_id)
-    .bind(property_id)
+    .bind(scope_id)
     .bind(entity_type)
     .bind(entity_id)
     .bind(access_type)
@@ -175,7 +175,7 @@ pub async fn record_access(
 pub async fn get_recent_items(
     pool: &PgPool,
     user_id: Uuid,
-    property_id: &str,
+    scope_id: &str,
     limit: i32,
 ) -> Result<Vec<(String, String)>, sqlx::Error> {
     let items = sqlx::query_as::<_, (String, String)>(
@@ -185,14 +185,14 @@ pub async fn get_recent_items(
             entity_type
         FROM launcher_access_log
         WHERE user_id = $1
-          AND property_id = $2
+          AND scope_id = $2
           AND created_at > NOW() - INTERVAL '30 days'
         ORDER BY entity_id, entity_type, created_at DESC
         LIMIT $3
         "#,
     )
     .bind(user_id)
-    .bind(property_id)
+    .bind(scope_id)
     .bind(limit)
     .fetch_all(pool)
     .await?;

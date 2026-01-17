@@ -326,23 +326,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "crm-core"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "axum",
- "chrono",
- "cuid2",
- "serde",
- "serde_json",
- "sqlx",
- "thiserror 1.0.69",
- "tokio",
- "tracing",
- "uuid",
-]
-
-[[package]]
 name = "crossbeam-channel"
 version = "0.5.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1201,16 +1184,33 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
- "crm-core",
  "fst",
  "futures",
  "itertools 0.13.0",
+ "launcher-core",
  "nlu",
  "nom",
  "once_cell",
  "redis",
  "regex",
  "search",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "launcher-core"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "cuid2",
  "serde",
  "serde_json",
  "sqlx",

@@ -3,7 +3,7 @@
 //! Provides multi-layered signals that learn from user behavior:
 //! - Per-user: Entity type biases and sequence patterns
 //! - Per-role: Aggregated preferences from all users in a role
-//! - Per-property: Trending items across all users
+//! - Per-scope: Trending items across all users
 //!
 //! The system improves ranking over time through implicit feedback loops.
 
@@ -18,4 +18,4 @@ pub use fallback::maybe_inject_commands;
 pub use feedback::FeedbackProcessor;
 pub use loader::load_adaptive_context;
 pub use sequences::predict_next_type;
-pub use signals::{AdaptiveContext, AdaptiveUserSignals, PropertyTrending, RoleWeights};
+pub use signals::{AdaptiveContext, AdaptiveUserSignals, RoleWeights, ScopeTrending};

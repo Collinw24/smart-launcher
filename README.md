@@ -115,10 +115,11 @@ cargo test
 ```
 smart-launcher/
 ├── crates/
-│   ├── core/           # Module traits, auth, permissions
+│   ├── core/           # launcher-core: Module traits, auth, permissions
 │   ├── search/         # Tantivy full-text search engine
 │   ├── launcher/       # Main launcher: intent, ranking, handlers
 │   └── nlu/            # AI command parsing (LLM providers, actions)
+├── migrations/         # SQL schema for adaptive learning tables
 ├── web/                # React component library
 │   └── src/
 │       ├── smart-launcher.tsx    # Main command palette
@@ -371,10 +372,10 @@ Smart Launcher adapts to any domain. Here's what queries look like across indust
 
 | Crate | Purpose |
 |-------|---------|
-| `crates/core` | Module traits, authentication, permissions, event bus |
-| `crates/search` | Tantivy wrapper, schema management, query parsing |
-| `crates/launcher` | Intent detection, ranking, handlers, adaptive learning |
-| `crates/nlu` | AI command parsing, LLM provider abstraction, action execution |
+| `launcher-core` | Module traits, authentication, permissions, event bus |
+| `search` | Tantivy wrapper, schema management, query parsing |
+| `launcher` | Intent detection, ranking, handlers, adaptive learning |
+| `nlu` | AI command parsing, LLM provider abstraction, action execution |
 
 ### NLU (Natural Language Understanding)
 
@@ -462,7 +463,7 @@ Features:
 ### Search Request
 
 ```
-GET /api/launcher/search?q=acme&property_id=123&limit=10
+GET /api/launcher/search?q=acme&scope_id=tenant-123&limit=10
 
 Response:
 {
@@ -550,6 +551,9 @@ Response:
 - [x] Configuration-driven entity types (string-based, not enums)
 - [x] Generic provider examples moved to examples/
 - [x] NLU crate for AI-powered commands
+- [x] Domain-agnostic naming (scope_id, launcher-core)
+- [x] Pluggable settings via SettingsProvider trait
+- [x] SQL migrations for launcher tables
 - [ ] Plugin system for custom commands
 
 ### Planned
@@ -712,36 +716,17 @@ impl ActionExecutor for SendReminderAction {
 
 ### Database Tables
 
-The launcher expects these tables for tracking user behavior (create via migration):
+The launcher requires tables for tracking user behavior. Run the included migrations:
 
-```sql
--- Search selection history (for frecency)
-CREATE TABLE launcher_searches (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL,
-    scope_id TEXT NOT NULL,
-    query TEXT NOT NULL,
-    selected_id TEXT,
-    selected_type TEXT,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
+```bash
+# Using sqlx-cli
+sqlx migrate run --database-url $DATABASE_URL
 
--- Entity access history (for suggestions)
-CREATE TABLE launcher_access_log (
-    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    user_id UUID NOT NULL,
-    scope_id TEXT NOT NULL,
-    entity_type TEXT NOT NULL,
-    entity_id TEXT NOT NULL,
-    access_type TEXT NOT NULL,
-    created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- Indexes for performance
-CREATE INDEX idx_launcher_searches_user ON launcher_searches(user_id, scope_id, created_at DESC);
-CREATE INDEX idx_launcher_access_user ON launcher_access_log(user_id, scope_id, created_at DESC);
-CREATE INDEX idx_launcher_access_entity ON launcher_access_log(entity_type, entity_id, scope_id);
+# Or manually
+psql $DATABASE_URL -f migrations/001_launcher_tables.sql
 ```
+
+See [`migrations/README.md`](migrations/README.md) for full schema documentation.
 
 ---
 

@@ -1,4 +1,4 @@
-//! Core module trait and types for the Apartment CRM.
+//! Core module trait and types for the Smart Launcher.
 //!
 //! Every module must implement the `Module` trait. The Rust compiler enforces
 //! this contract at compile time - miss a requirement and the code won't build.

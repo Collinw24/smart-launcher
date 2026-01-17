@@ -15,7 +15,7 @@ repository = "https://git.luxiumdigital.net/public-releases/smart-launcher"
 
 [workspace.dependencies]
 # Internal crates
-crm-core = { path = "crates/core" }
+launcher-core = { path = "crates/core" }
 search = { path = "crates/search" }
 nlu = { path = "crates/nlu" }
 

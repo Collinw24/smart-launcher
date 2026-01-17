@@ -52,9 +52,9 @@ impl UserSignals {
     }
 }
 
-/// Property-wide signals from the database.
+/// Scope-wide signals from the database.
 #[derive(Debug, Clone, Default)]
-pub struct PropertySignals {
+pub struct ScopeSignals {
     /// Trending entities: (entity_id, entity_type, unique_user_count)
     pub trending: HashMap<String, f64>,
 }

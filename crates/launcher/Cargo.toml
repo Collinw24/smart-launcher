@@ -6,7 +6,7 @@ license.workspace = true
 description = "Smart Launcher - intelligent search and command palette"
 
 [dependencies]
-crm-core = { workspace = true }
+launcher-core = { workspace = true }
 search = { workspace = true }
 nlu = { workspace = true }
 

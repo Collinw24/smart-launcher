@@ -56,7 +56,7 @@ use crate::{
     search::{
         apply_ranking, ActionContext, RankingContext, RankingWeights, SearchResult, UserRole,
     },
-    signals::{load_property_signals, load_user_signals, record_access, record_selection},
+    signals::{load_scope_signals, load_user_signals, record_access, record_selection},
     LauncherState,
 };
 
@@ -511,7 +511,7 @@ async fn apply_ranking_if_user(
         let user_signals = load_user_signals(pool, user_id, &params.scope_id)
             .await
             .unwrap_or_default();
-        let property_signals = load_property_signals(pool, &params.scope_id)
+        let scope_signals = load_scope_signals(pool, &params.scope_id)
             .await
             .unwrap_or_default();
 
@@ -527,7 +527,7 @@ async fn apply_ranking_if_user(
         let context = RankingContext {
             user_role: role,
             frecency_scores: user_signals.frecency,
-            trending_ids: property_signals.trending,
+            trending_ids: scope_signals.trending,
             session,
             temporal: crate::context::TemporalContext::default(),
         };

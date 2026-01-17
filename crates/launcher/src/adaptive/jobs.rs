@@ -1,7 +1,7 @@
 //! Background jobs for adaptive ranking maintenance.
 
 use crate::cache::Cache;
-use crm_core::{JobError, JobResult};
+use launcher_core::{JobError, JobResult};
 use sqlx::PgPool;
 use std::collections::HashMap;
 
@@ -69,29 +69,29 @@ pub async fn decay_trending(pool: &PgPool, cache: &Cache) -> Result<JobResult, J
     let decay_factor = 0.95;
     let min_score = 0.1;
 
-    let property_ids =
-        sqlx::query_scalar::<_, String>("SELECT id FROM properties WHERE status = 'active'")
+    let scope_ids =
+        sqlx::query_scalar::<_, String>("SELECT id FROM scopes WHERE status = 'active'")
             .fetch_all(pool)
             .await
             .map_err(JobError::Database)?;
 
-    let mut properties_processed = 0;
-    for property_id in &property_ids {
-        let trending_key = Cache::key(&["launcher", "property", property_id, "trending"]);
+    let mut scopes_processed = 0;
+    for scope_id in &scope_ids {
+        let trending_key = Cache::key(&["launcher", "scope", scope_id, "trending"]);
         cache
             .zset_multiply_scores(&trending_key, decay_factor)
             .await;
         cache.zremrangebyscore(&trending_key, 0.0, min_score).await;
-        properties_processed += 1;
+        scopes_processed += 1;
     }
 
     Ok(JobResult {
         success: true,
-        items_processed: properties_processed,
+        items_processed: scopes_processed,
         message: Some(format!(
-            "Applied {}% decay to {} properties",
+            "Applied {}% decay to {} scopes",
             ((1.0 - decay_factor) * 100.0) as u32,
-            properties_processed
+            scopes_processed
         )),
         duration_ms: start.elapsed().as_millis() as u64,
     })

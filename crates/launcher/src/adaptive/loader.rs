@@ -1,7 +1,7 @@
 //! Signal loading from Redis.
 
 use super::sequences::predict_next_type;
-use super::signals::{AdaptiveContext, AdaptiveUserSignals, PropertyTrending, RoleWeights};
+use super::signals::{AdaptiveContext, AdaptiveUserSignals, RoleWeights, ScopeTrending};
 use crate::cache::Cache;
 use std::collections::HashMap;
 
@@ -11,17 +11,17 @@ pub async fn load_adaptive_context(
     cache: &Cache,
     user_id: &str,
     role: &str,
-    property_id: &str,
+    scope_id: &str,
     current_type: Option<&str>,
 ) -> AdaptiveContext {
     if !cache.is_connected() {
         return AdaptiveContext::default();
     }
 
-    let (user_signals, role_weights, property_trending, predicted_next) = tokio::join!(
+    let (user_signals, role_weights, scope_trending, predicted_next) = tokio::join!(
         load_user_signals(cache, user_id),
         load_role_weights(cache, role),
-        load_property_trending(cache, property_id),
+        load_scope_trending(cache, scope_id),
         async {
             match current_type {
                 Some(t) => predict_next_type(cache, user_id, t).await,
@@ -33,7 +33,7 @@ pub async fn load_adaptive_context(
     AdaptiveContext {
         user_signals,
         role_weights,
-        property_trending,
+        scope_trending,
         predicted_next_type: predicted_next,
     }
 }
@@ -74,10 +74,10 @@ async fn load_role_weights(cache: &Cache, role: &str) -> RoleWeights {
     RoleWeights { entity_weights }
 }
 
-async fn load_property_trending(cache: &Cache, property_id: &str) -> PropertyTrending {
-    let trending_key = Cache::key(&["launcher", "property", property_id, "trending"]);
+async fn load_scope_trending(cache: &Cache, scope_id: &str) -> ScopeTrending {
+    let trending_key = Cache::key(&["launcher", "scope", scope_id, "trending"]);
     let items = cache
         .zrevrange_with_scores(&trending_key, TRENDING_LIMIT)
         .await;
-    PropertyTrending { items }
+    ScopeTrending { items }
 }

@@ -1,6 +1,6 @@
 //! The Module trait - the core contract that all modules must implement.
 //!
-//! Every module in the CRM must implement this trait. The Rust compiler enforces
+//! Every module must implement this trait. The Rust compiler enforces
 //! this contract at compile time.
 
 use async_trait::async_trait;
@@ -21,7 +21,7 @@ use crate::{
     settings::SettingSection,
 };
 
-/// The Module trait defines the contract for all CRM modules.
+/// The Module trait defines the contract for all application modules.
 ///
 /// Implementing this trait ensures a module integrates properly with:
 /// - The frontend (navigation, routes, quick actions, dashboard)

@@ -40,8 +40,8 @@ impl FeedbackProcessor {
         self.cache.expire(&seq_key, USER_SIGNALS_TTL).await;
     }
 
-    pub async fn bump_trending(&self, property_id: &str, entity_key: &str) {
-        let trending_key = Cache::key(&["launcher", "property", property_id, "trending"]);
+    pub async fn bump_trending(&self, scope_id: &str, entity_key: &str) {
+        let trending_key = Cache::key(&["launcher", "scope", scope_id, "trending"]);
         self.cache
             .zincrby(&trending_key, entity_key, TRENDING_BOOST)
             .await;
