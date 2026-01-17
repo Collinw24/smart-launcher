@@ -100,7 +100,7 @@ New users get value immediately. Power users discover depth over time.
 ### Build
 
 ```bash
-git clone https://github.com/your-org/smart-launcher.git
+git clone https://github.com/luxiumdigital/smart-launcher.git
 cd smart-launcher
 
 # Build all crates
@@ -135,16 +135,18 @@ smart-launcher/
 ### Basic Integration
 
 ```rust
-use launcher::{LauncherModule, create_search_registry};
+use launcher::{SearchRegistry, create_state};
 use axum::Router;
+use std::sync::Arc;
 
-// Create the launcher router
-let launcher_router = launcher::router()
-    .with_state(LauncherState {
-        pool: db_pool,
-        cache: redis_cache,
-        tantivy: Arc::new(TantivyService::new()),
-    });
+// Register your search providers
+let mut registry = SearchRegistry::new();
+registry.register(Arc::new(YourProductProvider::new()));
+registry.register(Arc::new(YourOrderProvider::new()));
+
+// Create launcher state and router
+let state = create_state(db_pool, registry).await;
+let launcher_router = launcher::router().with_state(state);
 
 // Mount at /api/launcher
 let app = Router::new()
@@ -191,6 +193,7 @@ Your data lives in different places: customers in Postgres, documents in S3, tic
 
 ```rust
 use launcher::search::{SearchProvider, SearchRegistry, SearchResult};
+use launcher::error::LauncherError;
 
 struct CustomerProvider { pool: PgPool }
 
@@ -198,17 +201,17 @@ struct CustomerProvider { pool: PgPool }
 impl SearchProvider for CustomerProvider {
     fn module_id(&self) -> &'static str { "customers" }
 
-    fn entity_types(&self) -> Vec<EntityType> {
-        vec![EntityType::Customer, EntityType::Contact]
+    fn entity_types(&self) -> Vec<String> {
+        vec!["customer".into(), "contact".into()]
     }
 
     async fn search(
         &self,
         pool: &PgPool,
-        property_id: &str,
+        scope_id: &str,
         query: &str,
         limit: i32,
-    ) -> Result<Vec<SearchResult>, Error> {
+    ) -> Result<Vec<SearchResult>, LauncherError> {
         // Your search logic here
         sqlx::query_as!(...)
             .fetch_all(pool)
@@ -555,6 +558,190 @@ Response:
 - [ ] Embedding-based semantic search option
 - [ ] A/B testing framework for ranking weights
 - [ ] Analytics dashboard for search quality
+
+---
+
+## Implementation Guide
+
+To integrate Smart Launcher with your application, you need to implement a few domain-specific components. Here's what requires your code:
+
+### Required: Search Providers
+
+Search providers tell the launcher how to find your entities. Implement `SearchProvider` for each entity type:
+
+```rust
+use launcher::{SearchProvider, SearchResult, LauncherError};
+use async_trait::async_trait;
+
+#[derive(Debug)]
+struct CustomerProvider;
+
+#[async_trait]
+impl SearchProvider for CustomerProvider {
+    fn module_id(&self) -> &'static str { "customers" }
+    fn entity_types(&self) -> Vec<String> { vec!["customer".into()] }
+
+    async fn search(
+        &self,
+        pool: &PgPool,
+        scope_id: &str,
+        query: &str,
+        limit: i32,
+    ) -> Result<Vec<SearchResult>, LauncherError> {
+        // Your SQL query with pg_trgm similarity
+        let results = sqlx::query_as!(
+            CustomerRow,
+            r#"SELECT id, name, email FROM customers
+               WHERE org_id = $1 AND name % $2
+               ORDER BY similarity(name, $2) DESC
+               LIMIT $3"#,
+            scope_id, query, limit as i64
+        )
+        .fetch_all(pool)
+        .await?;
+
+        Ok(results.into_iter().map(|c| {
+            SearchResult::new(&c.id, "customer", &c.name, format!("/customers/{}", c.id))
+                .with_subtitle(c.email)
+                .with_icon("user")
+        }).collect())
+    }
+}
+```
+
+### Optional: Tantivy Indexing
+
+For fast full-text search, implement the Tantivy indexing stubs:
+
+```rust
+// In your application code, extend TantivyService:
+impl TantivyService {
+    pub async fn index_scope_custom(
+        &self,
+        pool: &PgPool,
+        scope_id: &str,
+    ) -> Result<usize, LauncherError> {
+        // Clear existing index
+        self.clear_scope(scope_id)?;
+
+        // Fetch your entities
+        let customers = sqlx::query_as!(...)
+            .fetch_all(pool)
+            .await?;
+
+        // Convert to documents
+        let docs: Vec<Document> = customers.iter().map(|c| {
+            Document::new("customer", &c.id, &c.name, format!("/customers/{}", c.id))
+                .with_subtitle(c.email.clone())
+        }).collect();
+
+        let count = self.index_documents(scope_id, docs)?;
+        self.mark_indexed(scope_id);
+        Ok(count)
+    }
+}
+```
+
+### Optional: Entity Relationships (Prefetch)
+
+For smart prefetching of related entities, implement `get_related_entities`:
+
+```rust
+// In prefetch/relationships.rs or your application:
+pub async fn get_related_entities(
+    pool: &PgPool,
+    scope_id: &str,
+    entity_type: &str,
+    entity_id: &str,
+) -> Vec<SearchResult> {
+    match entity_type {
+        "customer" => {
+            // Fetch related orders, tickets, etc.
+            let orders = sqlx::query_as!(...)
+                .fetch_all(pool)
+                .await
+                .unwrap_or_default();
+
+            orders.into_iter().map(|o| {
+                make_related_result(o.id, "order", o.number, None, "package",
+                    format!("/orders/{}", o.id), "customer_orders")
+            }).collect()
+        }
+        _ => vec![]
+    }
+}
+```
+
+### Optional: NLU Actions
+
+For AI-powered commands, implement actions:
+
+```rust
+use nlu::{ActionExecutor, ActionResult, ExecutionContext, ParamDefinition, ParamType};
+
+struct SendReminderAction;
+
+#[async_trait]
+impl ActionExecutor for SendReminderAction {
+    fn id(&self) -> &'static str { "invoices.send_reminder" }
+    fn name(&self) -> &'static str { "Send Payment Reminder" }
+    fn description(&self) -> &'static str { "Send a payment reminder email" }
+
+    fn required_params(&self) -> Vec<ParamDefinition> {
+        vec![ParamDefinition {
+            name: "invoice_id".into(),
+            param_type: ParamType::EntityRef { entity_type: "invoice".into() },
+            required: true,
+            description: "Invoice to remind about".into(),
+            default_value: None,
+        }]
+    }
+
+    async fn execute(
+        &self,
+        params: &serde_json::Value,
+        context: &ExecutionContext,
+        pool: &PgPool,
+    ) -> NluResult<ActionResult> {
+        let invoice_id = params["invoice_id"].as_str().unwrap();
+        // Send the reminder...
+        Ok(ActionResult::success("Reminder sent"))
+    }
+}
+```
+
+### Database Tables
+
+The launcher expects these tables for tracking user behavior (create via migration):
+
+```sql
+-- Search selection history (for frecency)
+CREATE TABLE launcher_searches (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL,
+    scope_id TEXT NOT NULL,
+    query TEXT NOT NULL,
+    selected_id TEXT,
+    selected_type TEXT,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Entity access history (for suggestions)
+CREATE TABLE launcher_access_log (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL,
+    scope_id TEXT NOT NULL,
+    entity_type TEXT NOT NULL,
+    entity_id TEXT NOT NULL,
+    access_type TEXT NOT NULL,
+    created_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+-- Indexes for performance
+CREATE INDEX idx_launcher_searches_user ON launcher_searches(user_id, scope_id, created_at DESC);
+CREATE INDEX idx_launcher_access_user ON launcher_access_log(user_id, scope_id, created_at DESC);
+CREATE INDEX idx_launcher_access_entity ON launcher_access_log(entity_type, entity_id, scope_id);
+```
 
 ---
 

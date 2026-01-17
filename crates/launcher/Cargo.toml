@@ -8,6 +8,7 @@ description = "Smart Launcher - intelligent search and command palette"
 [dependencies]
 crm-core = { workspace = true }
 search = { workspace = true }
+nlu = { workspace = true }
 
 async-trait = { workspace = true }
 tokio = { workspace = true }

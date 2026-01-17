@@ -128,7 +128,12 @@ mod tests {
             _query: &str,
             _limit: i32,
         ) -> Result<Vec<SearchResult>, LauncherError> {
-            Ok(vec![SearchResult::new("1", "item", "Test Item", "/items/1")])
+            Ok(vec![SearchResult::new(
+                "1",
+                "item",
+                "Test Item",
+                "/items/1",
+            )])
         }
     }
 

@@ -10,7 +10,8 @@ pub async fn predict_next_type(cache: &Cache, user_id: &str, current_type: &str)
     let sequences = cache.hgetall(&seq_key).await?;
 
     let prefix = format!("{}:", current_type);
-    let transitions: Vec<_> = sequences.iter()
+    let transitions: Vec<_> = sequences
+        .iter()
         .filter(|(key, _)| key.starts_with(&prefix))
         .filter_map(|(key, value)| {
             let to_type = key.strip_prefix(&prefix)?;

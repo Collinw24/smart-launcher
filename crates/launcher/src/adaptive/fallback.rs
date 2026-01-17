@@ -3,8 +3,10 @@
 //! When entity search results have low confidence, inject matching commands
 //! as suggestions to provide more options.
 
+use std::collections::HashMap;
+
 use crate::commands::LauncherCommand;
-use crate::search::{EntityType, SearchResult};
+use crate::search::SearchResult;
 
 /// Threshold below which we consider injecting command suggestions.
 const LOW_CONFIDENCE_THRESHOLD: f64 = 0.4;
@@ -39,15 +41,16 @@ pub fn maybe_inject_commands(
     for (cmd, score) in matching_commands.into_iter().take(MAX_COMMANDS_TO_INJECT) {
         results.push(SearchResult {
             id: cmd.id.clone(),
-            entity_type: EntityType::Command,
+            entity_type: "command".to_string(),
             title: cmd.label.clone(),
             subtitle: Some(cmd.description.clone()),
-            icon: EntityType::Command.icon(),
+            icon: "terminal".to_string(),
             href: cmd.href.clone(),
             score: score * 0.5,
             match_reason: Some("command".to_string()),
             deep_paths: vec![],
             context_hint: None,
+            metadata: HashMap::new(),
         });
     }
 }
@@ -58,7 +61,10 @@ fn command_matches(cmd: &LauncherCommand, query: &str) -> bool {
 
     label_lower.contains(query)
         || desc_lower.contains(query)
-        || cmd.keywords.iter().any(|k| k.to_lowercase().contains(query))
+        || cmd
+            .keywords
+            .iter()
+            .any(|k| k.to_lowercase().contains(query))
         || query.split_whitespace().all(|word| {
             label_lower.contains(word)
                 || desc_lower.contains(word)
@@ -81,7 +87,11 @@ fn command_match_score(cmd: &LauncherCommand, query: &str) -> f64 {
     if cmd.keywords.iter().any(|k| k.to_lowercase() == query) {
         return 0.8;
     }
-    if cmd.keywords.iter().any(|k| k.to_lowercase().contains(query)) {
+    if cmd
+        .keywords
+        .iter()
+        .any(|k| k.to_lowercase().contains(query))
+    {
         return 0.6;
     }
 

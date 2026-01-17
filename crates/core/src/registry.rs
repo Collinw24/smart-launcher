@@ -73,7 +73,10 @@ impl ModuleRegistry {
 
     /// Get info about all registered modules.
     pub fn module_info(&self) -> Vec<ModuleInfo> {
-        self.modules.values().map(|m| ModuleInfo::from(m.as_ref())).collect()
+        self.modules
+            .values()
+            .map(|m| ModuleInfo::from(m.as_ref()))
+            .collect()
     }
 
     /// Build the combined API router for all modules.
@@ -111,10 +114,7 @@ impl ModuleRegistry {
 
     /// Get all commands from all modules.
     pub fn commands(&self) -> Vec<CommandDefinition> {
-        self.modules
-            .values()
-            .flat_map(|m| m.commands())
-            .collect()
+        self.modules.values().flat_map(|m| m.commands()).collect()
     }
 
     /// Get all dashboard cards.
@@ -135,7 +135,10 @@ impl ModuleRegistry {
 
     /// Get all permissions.
     pub fn permissions(&self) -> Vec<Permission> {
-        self.modules.values().flat_map(|m| m.permissions()).collect()
+        self.modules
+            .values()
+            .flat_map(|m| m.permissions())
+            .collect()
     }
 
     /// Get all role defaults.

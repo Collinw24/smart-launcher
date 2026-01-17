@@ -44,22 +44,30 @@ async fn load_user_signals(cache: &Cache, user_id: &str) -> AdaptiveUserSignals 
 
     let (biases, sequences) = tokio::join!(cache.hgetall(&bias_key), cache.hgetall(&seq_key));
 
-    let type_biases = biases.unwrap_or_default().into_iter()
+    let type_biases = biases
+        .unwrap_or_default()
+        .into_iter()
         .filter_map(|(k, v)| Some((k, v.parse().ok()?)))
         .collect();
 
-    let sequence_counts = sequences.unwrap_or_default().into_iter()
+    let sequence_counts = sequences
+        .unwrap_or_default()
+        .into_iter()
         .filter_map(|(k, v)| Some((k, v.parse().ok()?)))
         .collect();
 
-    AdaptiveUserSignals { type_biases, sequence_counts }
+    AdaptiveUserSignals {
+        type_biases,
+        sequence_counts,
+    }
 }
 
 async fn load_role_weights(cache: &Cache, role: &str) -> RoleWeights {
     let weights_key = Cache::key(&["launcher", "role", role, "weights"]);
     let weights = cache.hgetall(&weights_key).await.unwrap_or_default();
 
-    let entity_weights: HashMap<String, f64> = weights.into_iter()
+    let entity_weights: HashMap<String, f64> = weights
+        .into_iter()
         .filter_map(|(k, v)| Some((k, v.parse().ok()?)))
         .collect();
 
@@ -68,6 +76,8 @@ async fn load_role_weights(cache: &Cache, role: &str) -> RoleWeights {
 
 async fn load_property_trending(cache: &Cache, property_id: &str) -> PropertyTrending {
     let trending_key = Cache::key(&["launcher", "property", property_id, "trending"]);
-    let items = cache.zrevrange_with_scores(&trending_key, TRENDING_LIMIT).await;
+    let items = cache
+        .zrevrange_with_scores(&trending_key, TRENDING_LIMIT)
+        .await;
     PropertyTrending { items }
 }

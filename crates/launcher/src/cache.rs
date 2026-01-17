@@ -81,7 +81,13 @@ impl Cache {
     }
 
     /// Increment a hash field by a float with capping.
-    pub async fn hincrby_capped(&self, key: &str, field: &str, delta: f64, cap: f64) -> Option<f64> {
+    pub async fn hincrby_capped(
+        &self,
+        key: &str,
+        field: &str,
+        delta: f64,
+        cap: f64,
+    ) -> Option<f64> {
         let conn = self.conn.as_ref()?;
         let mut conn = conn.write().await;
 
@@ -217,6 +223,32 @@ impl Cache {
 
         if let Err(e) = conn.del::<_, ()>(key).await {
             tracing::warn!("Cache delete failed for {}: {}", key, e);
+        }
+    }
+
+    /// Get a string value.
+    pub async fn get(&self, key: &str) -> Option<String> {
+        let conn = self.conn.as_ref()?;
+        let mut conn = conn.write().await;
+
+        match conn.get::<_, Option<String>>(key).await {
+            Ok(v) => v,
+            Err(e) => {
+                tracing::warn!("Cache get failed for {}: {}", key, e);
+                None
+            }
+        }
+    }
+
+    /// Set a string value with expiration.
+    pub async fn setex(&self, key: &str, value: &str, seconds: u64) {
+        let Some(conn) = self.conn.as_ref() else {
+            return;
+        };
+        let mut conn = conn.write().await;
+
+        if let Err(e) = conn.set_ex::<_, _, ()>(key, value, seconds).await {
+            tracing::warn!("Cache setex failed for {}: {}", key, e);
         }
     }
 }

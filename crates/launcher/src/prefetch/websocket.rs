@@ -15,8 +15,8 @@ use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-use crate::search::{EntityType, SearchResult};
 use super::relationships::get_related_entities;
+use crate::search::SearchResult;
 
 /// Messages sent from client to server.
 #[derive(Debug, Clone, Deserialize)]
@@ -26,7 +26,7 @@ pub enum ClientMessage {
     EntityAccessed {
         entity_type: String,
         entity_id: String,
-        property_id: String,
+        scope_id: String,
     },
     /// Heartbeat to keep connection alive
     Ping,
@@ -42,28 +42,21 @@ pub enum PrefetchMessage {
         results: Vec<SearchResult>,
     },
     /// Acknowledge connection
-    Connected {
-        session_id: String,
-    },
+    Connected { session_id: String },
     /// Heartbeat response
     Pong,
 }
 
 /// WebSocket upgrade handler for prefetch connections.
-pub async fn ws_handler(
-    ws: WebSocketUpgrade,
-    State(pool): State<PgPool>,
-) -> impl IntoResponse {
+pub async fn ws_handler(ws: WebSocketUpgrade, State(pool): State<PgPool>) -> impl IntoResponse {
     ws.on_upgrade(move |socket| handle_socket(socket, pool))
 }
 
 async fn handle_socket(socket: WebSocket, pool: PgPool) {
     let (mut sender, mut receiver) = socket.split();
 
-    // Generate session ID
     let session_id = uuid::Uuid::new_v4().to_string();
 
-    // Send connection acknowledgment
     let connected = PrefetchMessage::Connected {
         session_id: session_id.clone(),
     };
@@ -73,7 +66,6 @@ async fn handle_socket(socket: WebSocket, pool: PgPool) {
 
     tracing::debug!(session_id = %session_id, "Prefetch WebSocket connected");
 
-    // Process incoming messages
     while let Some(msg) = receiver.next().await {
         let msg = match msg {
             Ok(m) => m,
@@ -90,25 +82,11 @@ async fn handle_socket(socket: WebSocket, pool: PgPool) {
                         ClientMessage::EntityAccessed {
                             entity_type,
                             entity_id,
-                            property_id,
+                            scope_id,
                         } => {
-                            let entity_type_enum = match entity_type.as_str() {
-                                "unit" => EntityType::Unit,
-                                "person" => EntityType::Person,
-                                "vehicle" => EntityType::Vehicle,
-                                "pass" => EntityType::Pass,
-                                "guest_pass" => EntityType::GuestPass,
-                                _ => continue,
-                            };
-
-                            // Fetch related entities
-                            let related = get_related_entities(
-                                &pool,
-                                &property_id,
-                                entity_type_enum,
-                                &entity_id,
-                            )
-                            .await;
+                            let related =
+                                get_related_entities(&pool, &scope_id, &entity_type, &entity_id)
+                                    .await;
 
                             if !related.is_empty() {
                                 let response = PrefetchMessage::PrefetchResults {
@@ -158,11 +136,15 @@ mod tests {
 
     #[test]
     fn test_client_message_deserialization() {
-        let json = r#"{"type":"entity_accessed","entity_type":"unit","entity_id":"123","property_id":"prop1"}"#;
+        let json = r#"{"type":"entity_accessed","entity_type":"unit","entity_id":"123","scope_id":"scope1"}"#;
         let parsed: ClientMessage = serde_json::from_str(json).unwrap();
 
         match parsed {
-            ClientMessage::EntityAccessed { entity_type, entity_id, .. } => {
+            ClientMessage::EntityAccessed {
+                entity_type,
+                entity_id,
+                ..
+            } => {
                 assert_eq!(entity_type, "unit");
                 assert_eq!(entity_id, "123");
             }

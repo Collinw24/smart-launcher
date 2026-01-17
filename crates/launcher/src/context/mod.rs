@@ -6,11 +6,9 @@
 pub mod sequences;
 pub mod temporal;
 
-use std::collections::HashMap;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-
-use crate::search::EntityType;
+use std::collections::HashMap;
 
 pub use sequences::*;
 pub use temporal::*;
@@ -18,7 +16,7 @@ pub use temporal::*;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionContext {
     pub user_id: String,
-    pub property_id: String,
+    pub scope_id: String,
     pub started_at: DateTime<Utc>,
     pub entity_accesses: Vec<EntityAccess>,
     pub search_history: Vec<SearchEntry>,
@@ -52,10 +50,10 @@ pub struct ActionEntry {
 }
 
 impl SessionContext {
-    pub fn new(user_id: String, property_id: String) -> Self {
+    pub fn new(user_id: String, scope_id: String) -> Self {
         Self {
             user_id,
-            property_id,
+            scope_id,
             started_at: Utc::now(),
             entity_accesses: vec![],
             search_history: vec![],
@@ -63,7 +61,12 @@ impl SessionContext {
         }
     }
 
-    pub fn record_entity_access(&mut self, entity_type: &str, entity_id: &str, came_from: Option<&str>) {
+    pub fn record_entity_access(
+        &mut self,
+        entity_type: &str,
+        entity_id: &str,
+        came_from: Option<&str>,
+    ) {
         self.entity_accesses.push(EntityAccess {
             entity_type: entity_type.to_string(),
             entity_id: entity_id.to_string(),
@@ -73,7 +76,12 @@ impl SessionContext {
         });
     }
 
-    pub fn record_search(&mut self, query: &str, results_count: usize, selected: Option<(&str, &str)>) {
+    pub fn record_search(
+        &mut self,
+        query: &str,
+        results_count: usize,
+        selected: Option<(&str, &str)>,
+    ) {
         self.search_history.push(SearchEntry {
             query: query.to_string(),
             results_count,
@@ -83,7 +91,12 @@ impl SessionContext {
         });
     }
 
-    pub fn record_action(&mut self, action: &str, entity_type: Option<&str>, entity_id: Option<&str>) {
+    pub fn record_action(
+        &mut self,
+        action: &str,
+        entity_type: Option<&str>,
+        entity_id: Option<&str>,
+    ) {
         self.action_history.push(ActionEntry {
             action: action.to_string(),
             entity_type: entity_type.map(|s| s.to_string()),
@@ -113,18 +126,23 @@ impl SessionContext {
             return None;
         }
 
-        let types: Vec<&str> = recent.iter().rev().take(5).map(|a| a.entity_type.as_str()).collect();
+        let types: Vec<&str> = recent
+            .iter()
+            .rev()
+            .take(5)
+            .map(|a| a.entity_type.as_str())
+            .collect();
 
         if types.iter().filter(|t| **t == "unit").count() >= 2 {
-            return Some(WorkflowPattern::UnitHopping);
+            return Some(WorkflowPattern::EntityBrowsing);
         }
 
-        if types.contains(&"vehicle") && types.contains(&"pass") {
-            return Some(WorkflowPattern::ParkingManagement);
+        if types.iter().any(|t| *t == "product") && types.iter().any(|t| *t == "order") {
+            return Some(WorkflowPattern::OrderManagement);
         }
 
-        if types.contains(&"person") && types.contains(&"unit") {
-            return Some(WorkflowPattern::ResidentLookup);
+        if types.iter().any(|t| *t == "person") && types.iter().any(|t| *t == "document") {
+            return Some(WorkflowPattern::CustomerLookup);
         }
 
         None
@@ -134,21 +152,21 @@ impl SessionContext {
         let pattern = self.detect_workflow_pattern();
 
         match pattern {
-            Some(WorkflowPattern::ParkingManagement) => {
+            Some(WorkflowPattern::OrderManagement) => {
                 if let Some(last) = self.entity_accesses.last() {
-                    if last.entity_type == "vehicle" {
+                    if last.entity_type == "product" {
                         return Some(SuggestedAction {
-                            action: "issue_pass".to_string(),
-                            label: "Issue pass for this vehicle".to_string(),
+                            action: "create_order".to_string(),
+                            label: "Create order for this product".to_string(),
                             context: "Based on your current workflow".to_string(),
                         });
                     }
                 }
             }
-            Some(WorkflowPattern::ResidentLookup) => {
+            Some(WorkflowPattern::CustomerLookup) => {
                 return Some(SuggestedAction {
-                    action: "view_vehicles".to_string(),
-                    label: "View vehicles".to_string(),
+                    action: "view_orders".to_string(),
+                    label: "View orders".to_string(),
                     context: "Common next step".to_string(),
                 });
             }
@@ -169,11 +187,11 @@ impl SessionContext {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowPattern {
-    UnitHopping,
-    ParkingManagement,
-    ResidentLookup,
-    GuestManagement,
-    EnforcementCheck,
+    EntityBrowsing,
+    OrderManagement,
+    CustomerLookup,
+    DataEntry,
+    Review,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -183,32 +201,25 @@ pub struct SuggestedAction {
     pub context: String,
 }
 
-pub fn boost_score_by_context(
-    entity_type: EntityType,
-    entity_id: &str,
-    session: &SessionContext,
-) -> f64 {
+pub fn boost_score_by_context(entity_type: &str, entity_id: &str, session: &SessionContext) -> f64 {
     let mut boost = 0.0;
 
     if let Some((current_type, _current_id)) = session.get_current_focus() {
-        if current_type == "unit" && entity_type == EntityType::Person {
+        if current_type == "person" && entity_type == "order" {
             boost += 0.15;
         }
-        if current_type == "person" && entity_type == EntityType::Vehicle {
+        if current_type == "product" && entity_type == "order" {
             boost += 0.15;
-        }
-        if current_type == "vehicle" && entity_type == EntityType::Pass {
-            boost += 0.2;
         }
     }
 
     let freq = session.get_entity_type_frequency();
-    let entity_type_str = entity_type.as_str();
-    if let Some(&count) = freq.get(entity_type_str) {
+    if let Some(&count) = freq.get(entity_type) {
         boost += (count as f64 * 0.05).min(0.2);
     }
 
-    let recent_ids: Vec<&str> = session.entity_accesses
+    let recent_ids: Vec<&str> = session
+        .entity_accesses
         .iter()
         .rev()
         .take(10)
@@ -228,21 +239,24 @@ mod tests {
 
     #[test]
     fn test_workflow_detection() {
-        let mut ctx = SessionContext::new("user1".to_string(), "prop1".to_string());
-        ctx.record_entity_access("vehicle", "v1", None);
-        ctx.record_entity_access("pass", "p1", None);
+        let mut ctx = SessionContext::new("user1".to_string(), "scope1".to_string());
+        ctx.record_entity_access("product", "p1", None);
+        ctx.record_entity_access("order", "o1", None);
 
-        assert_eq!(ctx.detect_workflow_pattern(), Some(WorkflowPattern::ParkingManagement));
+        assert_eq!(
+            ctx.detect_workflow_pattern(),
+            Some(WorkflowPattern::OrderManagement)
+        );
     }
 
     #[test]
     fn test_recent_entity_types() {
-        let mut ctx = SessionContext::new("user1".to_string(), "prop1".to_string());
+        let mut ctx = SessionContext::new("user1".to_string(), "scope1".to_string());
         ctx.record_entity_access("unit", "u1", None);
         ctx.record_entity_access("person", "p1", None);
-        ctx.record_entity_access("vehicle", "v1", None);
+        ctx.record_entity_access("product", "pr1", None);
 
         let recent = ctx.get_recent_entity_types(2);
-        assert_eq!(recent, vec!["vehicle", "person"]);
+        assert_eq!(recent, vec!["product", "person"]);
     }
 }

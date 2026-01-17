@@ -143,7 +143,10 @@ mod tests {
 
         assert!(filters.entity_filter.matches("unit"));
         assert!(!filters.entity_filter.matches("person"));
-        assert_eq!(filters.keywords, vec![("status".to_string(), "vacant".to_string())]);
+        assert_eq!(
+            filters.keywords,
+            vec![("status".to_string(), "vacant".to_string())]
+        );
         assert_eq!(filters.min_score, Some(0.5));
         assert_eq!(filters.limit, Some(10));
     }

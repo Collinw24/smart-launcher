@@ -164,7 +164,10 @@ mod tests {
     fn test_keyword_filter() {
         let parsed = QueryParser::parse("john status:active");
         assert_eq!(parsed.terms, vec!["john"]);
-        assert_eq!(parsed.keyword_filters.get("status"), Some(&"active".to_string()));
+        assert_eq!(
+            parsed.keyword_filters.get("status"),
+            Some(&"active".to_string())
+        );
     }
 
     #[test]
@@ -173,7 +176,10 @@ mod tests {
         assert_eq!(parsed.type_filters, vec!["unit"]);
         assert_eq!(parsed.phrases, vec!["building a"]);
         assert_eq!(parsed.terms, vec!["101"]);
-        assert_eq!(parsed.keyword_filters.get("status"), Some(&"vacant".to_string()));
+        assert_eq!(
+            parsed.keyword_filters.get("status"),
+            Some(&"vacant".to_string())
+        );
     }
 
     #[test]

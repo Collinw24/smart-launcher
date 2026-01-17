@@ -6,11 +6,11 @@
 use serde::Serialize;
 use std::collections::HashMap;
 
-use super::models::{EntityType, SearchResult};
+use super::models::SearchResult;
 
 #[derive(Debug, Serialize)]
 pub struct ResultGroup {
-    pub entity_type: EntityType,
+    pub entity_type: String,
     pub label: String,
     pub count: usize,
     pub preview: Vec<SearchResult>,
@@ -24,19 +24,19 @@ pub struct GroupedResults {
     pub is_grouped: bool,
 }
 
-impl EntityType {
-    pub fn plural_label(&self) -> &'static str {
-        match self {
-            EntityType::Unit => "Units",
-            EntityType::Person => "People",
-            EntityType::Vehicle => "Vehicles",
-            EntityType::Pass => "Passes",
-            EntityType::GuestPass => "Guest Passes",
-            EntityType::Setting => "Settings",
-            EntityType::Command => "Commands",
-            EntityType::Lease => "Leases",
-            EntityType::TeamMember => "Team Members",
-            EntityType::Prospect => "Prospects",
+pub fn plural_label(entity_type: &str) -> String {
+    match entity_type {
+        "unit" => "Units".to_string(),
+        "person" => "People".to_string(),
+        "product" => "Products".to_string(),
+        "order" => "Orders".to_string(),
+        "document" => "Documents".to_string(),
+        "setting" => "Settings".to_string(),
+        "command" => "Commands".to_string(),
+        _ => {
+            let mut s = entity_type.to_string();
+            s.push('s');
+            s
         }
     }
 }
@@ -50,9 +50,12 @@ pub fn group_results(results: Vec<SearchResult>, threshold: usize) -> GroupedRes
         };
     }
 
-    let mut by_type: HashMap<EntityType, Vec<SearchResult>> = HashMap::new();
+    let mut by_type: HashMap<String, Vec<SearchResult>> = HashMap::new();
     for result in results {
-        by_type.entry(result.entity_type).or_default().push(result);
+        by_type
+            .entry(result.entity_type.clone())
+            .or_default()
+            .push(result);
     }
 
     let mut groups: Vec<ResultGroup> = by_type
@@ -65,8 +68,8 @@ pub fn group_results(results: Vec<SearchResult>, threshold: usize) -> GroupedRes
             });
 
             ResultGroup {
+                label: plural_label(&entity_type),
                 entity_type,
-                label: entity_type.plural_label().to_string(),
                 count: items.len(),
                 preview: items.into_iter().take(3).collect(),
             }
@@ -85,28 +88,27 @@ pub fn group_results(results: Vec<SearchResult>, threshold: usize) -> GroupedRes
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
-    fn make_result(entity_type: EntityType, score: f64) -> SearchResult {
+    fn make_result(entity_type: &str, score: f64) -> SearchResult {
         SearchResult {
             id: "test".to_string(),
-            entity_type,
+            entity_type: entity_type.to_string(),
             title: "Test".to_string(),
             subtitle: None,
-            icon: entity_type.icon(),
+            icon: "file".to_string(),
             href: "/test".to_string(),
             score,
             match_reason: None,
             deep_paths: vec![],
             context_hint: None,
+            metadata: HashMap::new(),
         }
     }
 
     #[test]
     fn test_no_grouping_below_threshold() {
-        let results = vec![
-            make_result(EntityType::Unit, 0.9),
-            make_result(EntityType::Person, 0.8),
-        ];
+        let results = vec![make_result("unit", 0.9), make_result("person", 0.8)];
 
         let grouped = group_results(results, 10);
         assert!(!grouped.is_grouped);
@@ -118,11 +120,7 @@ mod tests {
     fn test_grouping_above_threshold() {
         let results: Vec<SearchResult> = (0..15)
             .map(|i| {
-                let entity_type = if i < 8 {
-                    EntityType::Unit
-                } else {
-                    EntityType::Person
-                };
+                let entity_type = if i < 8 { "unit" } else { "person" };
                 make_result(entity_type, 0.9 - (i as f64 * 0.01))
             })
             .collect();
@@ -132,7 +130,7 @@ mod tests {
         assert_eq!(grouped.groups.len(), 2);
         assert!(grouped.ungrouped.is_empty());
 
-        let unit_group = grouped.groups.iter().find(|g| g.entity_type == EntityType::Unit);
+        let unit_group = grouped.groups.iter().find(|g| g.entity_type == "unit");
         assert!(unit_group.is_some());
         assert_eq!(unit_group.unwrap().count, 8);
         assert_eq!(unit_group.unwrap().preview.len(), 3);

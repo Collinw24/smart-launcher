@@ -31,11 +31,11 @@
 //! ```rust,ignore
 //! use launcher::intent::{detect_intent, Intent};
 //!
-//! let result = detect_intent("show vacant units");
+//! let result = detect_intent("show active users");
 //! match result.intent {
 //!     Intent::Search(s) => {
-//!         // s.entity_type = Some(Unit)
-//!         // s.filters = [Status("vacant")]
+//!         // s.entity_type = Some("user")
+//!         // s.filters = [Status("active")]
 //!     }
 //!     Intent::Create(c) => { /* ... */ }
 //!     Intent::Navigate(n) => { /* ... */ }
@@ -47,11 +47,11 @@
 //!
 //! | Pattern | Intent | Example |
 //! |---------|--------|---------|
-//! | `show/find/list {type}` | Search | "show units", "find residents" |
-//! | `{type}` alone | Search | "units", "vehicles" |
-//! | `vacant/occupied/...` | Search + Filter | "vacant units" |
-//! | `new/create {type}` | Create | "new pass", "create lease" |
-//! | `revoke/extend/...` | Action | "revoke pass 123" |
+//! | `show/find/list {type}` | Search | "show units", "find users" |
+//! | `{type}` alone | Search | "units", "products" |
+//! | `active/recent/...` | Search + Filter | "active orders" |
+//! | `new/create {type}` | Create | "new product", "create order" |
+//! | `delete/update/...` | Action | "delete order 123" |
 //! | `go to/open {dest}` | Navigate | "go to settings" |
 //! | `help/?` | Help | "help", "?" |
 
@@ -60,7 +60,7 @@ mod matcher;
 mod patterns;
 mod types;
 
-pub use entities::{extract_entities, ExtractionResult, ExtractedEntity};
+pub use entities::{extract_entities, ExtractedEntity, ExtractionResult};
 pub use matcher::{detect_intent, suggest_intents, IntentMatcher};
 pub use types::{
     ActionIntent, CreateIntent, Intent, IntentMatch, NavigateIntent, NavigationDestination,
@@ -76,10 +76,10 @@ pub use types::{
 /// ## Examples
 ///
 /// ```rust,ignore
-/// let m = analyze_query("show vacant units near building A");
-/// // m.intent = Search { entity_type: Unit, filters: [vacant] }
+/// let m = analyze_query("show active users");
+/// // m.intent = Search { entity_type: "person", filters: [active] }
 /// // m.confidence = 0.95
-/// // m.remaining_query = "near building A"
+/// // m.remaining_query = ""
 /// ```
 pub fn analyze_query(query: &str) -> IntentMatch {
     detect_intent(query)
@@ -97,8 +97,6 @@ pub fn analyze_query(query: &str) -> IntentMatch {
 /// // result.entities = [Unit("204"), Person("John")]
 /// ```
 pub fn analyze_query_full(query: &str) -> FullAnalysis {
-    use crate::search::EntityType;
-
     let mut intent_match = detect_intent(query);
     let extraction = extract_entities(query);
 
@@ -106,21 +104,23 @@ pub fn analyze_query_full(query: &str) -> FullAnalysis {
     if let Intent::Search(ref mut search) = intent_match.intent {
         // If we found a unit reference and no entity type is set, hint at Unit
         if search.entity_type.is_none() {
-            if let Some(unit) = extraction.by_type(EntityType::Unit) {
+            if let Some(unit) = extraction.by_type("unit") {
                 if unit.confidence >= 0.8 {
-                    search.entity_type = Some(EntityType::Unit);
+                    search.entity_type = Some("unit".to_string());
                     search.entity_hint = Some(unit.reference.clone());
                 }
-            } else if let Some(person) = extraction.by_type(EntityType::Person) {
+            } else if let Some(person) = extraction.by_type("person") {
                 if person.confidence >= 0.8 {
-                    search.entity_type = Some(EntityType::Person);
+                    search.entity_type = Some("person".to_string());
                     search.entity_hint = Some(person.reference.clone());
                 }
             }
         } else if search.entity_hint.is_none() {
             // Entity type is set, add hint from extraction if we found one
-            if let Some(entity) = extraction.by_type(search.entity_type.unwrap()) {
-                search.entity_hint = Some(entity.reference.clone());
+            if let Some(ref entity_type) = search.entity_type {
+                if let Some(entity) = extraction.by_type(entity_type) {
+                    search.entity_hint = Some(entity.reference.clone());
+                }
             }
         }
     }
@@ -143,7 +143,7 @@ impl FullAnalysis {
         self.extracted_entities.first()
     }
 
-    pub fn entity_by_type(&self, entity_type: crate::search::EntityType) -> Option<&ExtractedEntity> {
+    pub fn entity_by_type(&self, entity_type: &str) -> Option<&ExtractedEntity> {
         self.extracted_entities
             .iter()
             .find(|e| e.entity_type == entity_type)

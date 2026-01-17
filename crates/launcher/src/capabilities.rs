@@ -1,64 +1,32 @@
 //! Capability-based permission gating for launcher actions.
 //!
-//! Maps grammar action strings (e.g., "/note", "/tow") to backend capabilities
+//! Maps grammar action strings (e.g., "/note", "/edit") to backend capabilities
 //! and checks if the user's role has permission. If not, the action is silently
 //! downgraded to a search—users never learn about actions they can't perform.
-
-use crate::search::EntityType;
 
 /// Backend capabilities that can be triggered via launcher actions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Capability {
     CreateNote,
-    IssuePass,
-    IssueGuestPass,
-    RequestTow,
-    ViewLedger,
-    EditUnit,
-    EditPerson,
-    EditVehicle,
-    ArchiveEntity,
-    CallPerson,
+    EditEntity,
+    DeleteEntity,
+    ViewDetails,
+    Export,
+    Import,
 }
 
 impl Capability {
     /// Map a grammar action string + entity type to a capability.
     /// Returns None if the action is not recognized or not applicable.
-    pub fn from_action(action: &str, entity_type: EntityType) -> Option<Self> {
+    pub fn from_action(action: &str, entity_type: &str) -> Option<Self> {
         let action_lower = action.to_lowercase();
-        match (action_lower.as_str(), entity_type) {
-            // Notes can be added to anything
-            ("note", _) => Some(Self::CreateNote),
-            ("comment", _) => Some(Self::CreateNote),
-
-            // Pass actions
-            ("pass", EntityType::Vehicle) => Some(Self::IssuePass),
-            ("pass", EntityType::Unit) => Some(Self::IssuePass),
-            ("guest", EntityType::Unit) => Some(Self::IssueGuestPass),
-            ("guestpass", EntityType::Unit) => Some(Self::IssueGuestPass),
-
-            // Enforcement actions
-            ("tow", EntityType::Vehicle) => Some(Self::RequestTow),
-            ("boot", EntityType::Vehicle) => Some(Self::RequestTow),
-
-            // Financial
-            ("ledger", EntityType::Person) => Some(Self::ViewLedger),
-            ("ledger", EntityType::Unit) => Some(Self::ViewLedger),
-            ("charges", EntityType::Unit) => Some(Self::ViewLedger),
-
-            // Edit actions
-            ("edit", EntityType::Unit) => Some(Self::EditUnit),
-            ("edit", EntityType::Person) => Some(Self::EditPerson),
-            ("edit", EntityType::Vehicle) => Some(Self::EditVehicle),
-
-            // Archive/deactivate
-            ("archive", _) => Some(Self::ArchiveEntity),
-            ("deactivate", _) => Some(Self::ArchiveEntity),
-
-            // Communication
-            ("call", EntityType::Person) => Some(Self::CallPerson),
-            ("phone", EntityType::Person) => Some(Self::CallPerson),
-
+        match action_lower.as_str() {
+            "note" | "comment" => Some(Self::CreateNote),
+            "edit" | "update" | "modify" => Some(Self::EditEntity),
+            "delete" | "remove" | "archive" => Some(Self::DeleteEntity),
+            "view" | "details" | "show" => Some(Self::ViewDetails),
+            "export" | "download" => Some(Self::Export),
+            "import" | "upload" => Some(Self::Import),
             _ => None,
         }
     }
@@ -67,15 +35,11 @@ impl Capability {
     pub fn required_permission(&self) -> &'static str {
         match self {
             Self::CreateNote => "notes:create",
-            Self::IssuePass => "parking:pass:create",
-            Self::IssueGuestPass => "parking:guest_pass:create",
-            Self::RequestTow => "parking:enforcement:tow",
-            Self::ViewLedger => "billing:ledger:read",
-            Self::EditUnit => "units:update",
-            Self::EditPerson => "people:update",
-            Self::EditVehicle => "parking:vehicle:update",
-            Self::ArchiveEntity => "entities:archive",
-            Self::CallPerson => "people:read",
+            Self::EditEntity => "entities:update",
+            Self::DeleteEntity => "entities:delete",
+            Self::ViewDetails => "entities:read",
+            Self::Export => "data:export",
+            Self::Import => "data:import",
         }
     }
 }
@@ -90,7 +54,7 @@ pub fn user_has_capability(capability: Capability, user_permissions: &[String]) 
 /// Returns the capability if allowed, None if denied or unrecognized.
 pub fn check_action_permission(
     action: &str,
-    entity_type: EntityType,
+    entity_type: &str,
     user_permissions: &[String],
 ) -> Option<Capability> {
     let capability = Capability::from_action(action, entity_type)?;
@@ -100,7 +64,7 @@ pub fn check_action_permission(
     } else {
         tracing::debug!(
             action = %action,
-            entity_type = ?entity_type,
+            entity_type = %entity_type,
             required_permission = %capability.required_permission(),
             "Action denied: user lacks capability"
         );
@@ -111,48 +75,22 @@ pub fn check_action_permission(
 /// Get default permissions for a role.
 pub fn default_permissions_for_role(role: &str) -> Vec<String> {
     match role.to_lowercase().as_str() {
-        "super_admin" | "superadmin" => vec![
+        "super_admin" | "superadmin" | "admin" => vec![
             "notes:create".to_string(),
-            "parking:pass:create".to_string(),
-            "parking:guest_pass:create".to_string(),
-            "parking:enforcement:tow".to_string(),
-            "billing:ledger:read".to_string(),
-            "units:update".to_string(),
-            "people:update".to_string(),
-            "parking:vehicle:update".to_string(),
-            "entities:archive".to_string(),
-            "people:read".to_string(),
+            "entities:update".to_string(),
+            "entities:delete".to_string(),
+            "entities:read".to_string(),
+            "data:export".to_string(),
+            "data:import".to_string(),
         ],
-        "property_admin" => vec![
+        "editor" | "manager" => vec![
             "notes:create".to_string(),
-            "parking:pass:create".to_string(),
-            "parking:guest_pass:create".to_string(),
-            "billing:ledger:read".to_string(),
-            "units:update".to_string(),
-            "people:update".to_string(),
-            "parking:vehicle:update".to_string(),
-            "people:read".to_string(),
+            "entities:update".to_string(),
+            "entities:read".to_string(),
+            "data:export".to_string(),
         ],
-        "enforcement" | "enforcement_officer" => vec![
-            "notes:create".to_string(),
-            "parking:guest_pass:create".to_string(),
-            "parking:enforcement:tow".to_string(),
-            "parking:vehicle:update".to_string(),
-        ],
-        "leasing" | "leasing_agent" => vec![
-            "notes:create".to_string(),
-            "parking:guest_pass:create".to_string(),
-            "people:update".to_string(),
-            "people:read".to_string(),
-        ],
-        "maintenance" | "maintenance_tech" => vec![
-            "notes:create".to_string(),
-            "units:update".to_string(),
-        ],
-        _ => vec![
-            "notes:create".to_string(),
-            "people:read".to_string(),
-        ],
+        "viewer" | "reader" => vec!["entities:read".to_string(), "data:export".to_string()],
+        _ => vec!["entities:read".to_string()],
     }
 }
 
@@ -163,32 +101,29 @@ mod tests {
     #[test]
     fn test_capability_from_action() {
         assert_eq!(
-            Capability::from_action("note", EntityType::Unit),
+            Capability::from_action("note", "unit"),
             Some(Capability::CreateNote)
         );
         assert_eq!(
-            Capability::from_action("tow", EntityType::Vehicle),
-            Some(Capability::RequestTow)
+            Capability::from_action("edit", "product"),
+            Some(Capability::EditEntity)
         );
-        assert_eq!(
-            Capability::from_action("tow", EntityType::Person),
-            None // Tow doesn't apply to persons
-        );
+        assert_eq!(Capability::from_action("xyz", "person"), None);
     }
 
     #[test]
     fn test_user_has_capability() {
-        let perms = vec!["notes:create".to_string(), "parking:pass:create".to_string()];
+        let perms = vec!["notes:create".to_string(), "entities:update".to_string()];
 
         assert!(user_has_capability(Capability::CreateNote, &perms));
-        assert!(user_has_capability(Capability::IssuePass, &perms));
-        assert!(!user_has_capability(Capability::RequestTow, &perms));
+        assert!(user_has_capability(Capability::EditEntity, &perms));
+        assert!(!user_has_capability(Capability::DeleteEntity, &perms));
     }
 
     #[test]
     fn test_wildcard_permission() {
         let perms = vec!["*".to_string()];
-        assert!(user_has_capability(Capability::RequestTow, &perms));
+        assert!(user_has_capability(Capability::DeleteEntity, &perms));
     }
 
     #[test]
@@ -196,36 +131,30 @@ mod tests {
         let perms = vec!["notes:create".to_string()];
 
         // Allowed
-        assert!(check_action_permission("note", EntityType::Unit, &perms).is_some());
+        assert!(check_action_permission("note", "unit", &perms).is_some());
 
-        // Denied (no tow permission)
-        assert!(check_action_permission("tow", EntityType::Vehicle, &perms).is_none());
+        // Denied (no delete permission)
+        assert!(check_action_permission("delete", "product", &perms).is_none());
 
         // Unknown action
-        assert!(check_action_permission("xyzzy", EntityType::Unit, &perms).is_none());
+        assert!(check_action_permission("xyzzy", "unit", &perms).is_none());
     }
 
     #[test]
-    fn test_enforcement_role_permissions() {
-        let perms = default_permissions_for_role("enforcement");
+    fn test_admin_role_permissions() {
+        let perms = default_permissions_for_role("admin");
 
-        // Enforcement can tow
-        assert!(check_action_permission("tow", EntityType::Vehicle, &perms).is_some());
-        // Enforcement can add notes
-        assert!(check_action_permission("note", EntityType::Vehicle, &perms).is_some());
-        // Enforcement cannot view ledger
-        assert!(check_action_permission("ledger", EntityType::Person, &perms).is_none());
+        assert!(check_action_permission("delete", "product", &perms).is_some());
+        assert!(check_action_permission("note", "unit", &perms).is_some());
+        assert!(check_action_permission("export", "order", &perms).is_some());
     }
 
     #[test]
-    fn test_leasing_role_permissions() {
-        let perms = default_permissions_for_role("leasing");
+    fn test_viewer_role_permissions() {
+        let perms = default_permissions_for_role("viewer");
 
-        // Leasing cannot tow
-        assert!(check_action_permission("tow", EntityType::Vehicle, &perms).is_none());
-        // Leasing can add notes
-        assert!(check_action_permission("note", EntityType::Unit, &perms).is_some());
-        // Leasing can call people
-        assert!(check_action_permission("call", EntityType::Person, &perms).is_some());
+        assert!(check_action_permission("delete", "product", &perms).is_none());
+        assert!(check_action_permission("note", "unit", &perms).is_none());
+        assert!(check_action_permission("view", "order", &perms).is_some());
     }
 }

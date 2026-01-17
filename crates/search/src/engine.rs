@@ -11,10 +11,10 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use tantivy::collector::TopDocs;
 use tantivy::query::{BooleanQuery, FuzzyTermQuery, Occur, Query, TermQuery};
+use tantivy::schema::Value;
 use tantivy::schema::{
     Field, IndexRecordOption, Schema, TextFieldIndexing, TextOptions, STORED, STRING,
 };
-use tantivy::schema::Value;
 use tantivy::{Index, IndexReader, IndexWriter, ReloadPolicy, TantivyDocument, Term};
 use tracing::{debug, info};
 
@@ -410,7 +410,13 @@ mod tests {
         let docs = vec![
             Document::new("unit", "unit_1", "Apartment 101A", "/units/unit_1", "home"),
             Document::new("unit", "unit_2", "Suite 205B", "/units/unit_2", "home"),
-            Document::new("person", "person_1", "John Smith", "/persons/person_1", "user"),
+            Document::new(
+                "person",
+                "person_1",
+                "John Smith",
+                "/persons/person_1",
+                "user",
+            ),
         ];
 
         engine.index_documents("prop_1", docs).unwrap();
@@ -430,12 +436,20 @@ mod tests {
 
         let docs = vec![
             Document::new("unit", "unit_1", "John's Unit", "/units/unit_1", "home"),
-            Document::new("person", "person_1", "John Smith", "/persons/person_1", "user"),
+            Document::new(
+                "person",
+                "person_1",
+                "John Smith",
+                "/persons/person_1",
+                "user",
+            ),
         ];
 
         engine.index_documents("prop_1", docs).unwrap();
 
-        let results = engine.search_typed("prop_1", "john", "person", None).unwrap();
+        let results = engine
+            .search_typed("prop_1", "john", "person", None)
+            .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].document.entity_type, "person");
     }
@@ -447,7 +461,13 @@ mod tests {
         let doc1 = Document::new("unit", "unit_1", "Unit 101", "/units/unit_1", "home");
         engine.index_document("prop_1", doc1).unwrap();
 
-        let doc2 = Document::new("unit", "unit_1", "Unit 101 - Updated", "/units/unit_1", "home");
+        let doc2 = Document::new(
+            "unit",
+            "unit_1",
+            "Unit 101 - Updated",
+            "/units/unit_1",
+            "home",
+        );
         engine.index_document("prop_1", doc2).unwrap();
 
         let results = engine.search("prop_1", "updated", None).unwrap();

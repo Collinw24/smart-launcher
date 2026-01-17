@@ -88,8 +88,9 @@ impl SearchRegistry {
         let outcomes = futures::future::join_all(futures).await;
 
         let (successes, failures): (Vec<_>, Vec<_>) =
-            outcomes.into_iter().partition_map(|(module_id, result)| {
-                match result {
+            outcomes
+                .into_iter()
+                .partition_map(|(module_id, result)| match result {
                     Ok(Ok(items)) => Either::Left(items),
                     Ok(Err(e)) => {
                         tracing::warn!(
@@ -107,8 +108,7 @@ impl SearchRegistry {
                         );
                         Either::Right(module_id)
                     }
-                }
-            });
+                });
 
         if !failures.is_empty() {
             tracing::debug!(

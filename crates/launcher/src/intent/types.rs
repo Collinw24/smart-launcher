@@ -4,8 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::search::EntityType;
-
 /// A recognized user intent with confidence score.
 #[derive(Debug, Clone)]
 pub struct IntentMatch {
@@ -55,7 +53,7 @@ pub enum Intent {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SearchIntent {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub entity_type: Option<EntityType>,
+    pub entity_type: Option<String>,
 
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub filters: Vec<SearchFilter>,
@@ -65,9 +63,9 @@ pub struct SearchIntent {
 }
 
 impl SearchIntent {
-    pub fn typed(entity_type: EntityType) -> Self {
+    pub fn typed(entity_type: impl Into<String>) -> Self {
         Self {
-            entity_type: Some(entity_type),
+            entity_type: Some(entity_type.into()),
             ..Default::default()
         }
     }
@@ -96,16 +94,16 @@ pub enum SearchFilter {
 /// Create intent - user wants to make something new.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CreateIntent {
-    pub entity_type: EntityType,
+    pub entity_type: String,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub prefill: Option<serde_json::Value>,
 }
 
 impl CreateIntent {
-    pub fn new(entity_type: EntityType) -> Self {
+    pub fn new(entity_type: impl Into<String>) -> Self {
         Self {
-            entity_type,
+            entity_type: entity_type.into(),
             prefill: None,
         }
     }
@@ -155,12 +153,6 @@ pub struct NavigateIntent {
 pub enum NavigationDestination {
     Dashboard,
     Settings,
-    Units,
-    Residents,
-    Parking,
-    Leasing,
-    Team,
-    Reports,
     Custom(String),
 }
 
@@ -176,20 +168,20 @@ mod tests {
 
     #[test]
     fn test_search_intent_builder() {
-        let intent = SearchIntent::typed(EntityType::Unit)
+        let intent = SearchIntent::typed("unit")
             .with_filter(SearchFilter::Status {
                 value: "vacant".to_string(),
             })
             .with_hint("101");
 
-        assert_eq!(intent.entity_type, Some(EntityType::Unit));
+        assert_eq!(intent.entity_type, Some("unit".to_string()));
         assert_eq!(intent.filters.len(), 1);
         assert_eq!(intent.entity_hint, Some("101".to_string()));
     }
 
     #[test]
     fn test_intent_serialization() {
-        let intent = Intent::Search(SearchIntent::typed(EntityType::Person));
+        let intent = Intent::Search(SearchIntent::typed("person"));
         let json = serde_json::to_string(&intent).unwrap();
         assert!(json.contains("search"));
         assert!(json.contains("person"));

@@ -1,16 +1,15 @@
 //! Entity extraction from natural language queries.
 //!
-//! Extracts references to specific entities (units, people) from query text
+//! Extracts references to specific entities from query text
 //! to improve search targeting.
 
-use crate::search::EntityType;
 use once_cell::sync::Lazy;
 use regex::Regex;
 
 /// An extracted entity reference from the query.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtractedEntity {
-    pub entity_type: EntityType,
+    pub entity_type: String,
     pub reference: String,
     pub confidence: f32,
     pub span: (usize, usize),
@@ -28,7 +27,7 @@ impl ExtractionResult {
         self.entities.first()
     }
 
-    pub fn by_type(&self, entity_type: EntityType) -> Option<&ExtractedEntity> {
+    pub fn by_type(&self, entity_type: &str) -> Option<&ExtractedEntity> {
         self.entities.iter().find(|e| e.entity_type == entity_type)
     }
 }
@@ -37,9 +36,15 @@ impl ExtractionResult {
 static UNIT_PATTERNS: Lazy<Vec<(Regex, f32)>> = Lazy::new(|| {
     vec![
         // "unit 204", "unit #204", "Unit 204B"
-        (Regex::new(r"(?i)\bunit\s*#?\s*([a-z]?\d+[a-z]?)\b").unwrap(), 0.95),
+        (
+            Regex::new(r"(?i)\bunit\s*#?\s*([a-z]?\d+[a-z]?)\b").unwrap(),
+            0.95,
+        ),
         // "apt 204", "apt. 3B", "apartment 101"
-        (Regex::new(r"(?i)\b(?:apt\.?|apartment)\s*#?\s*([a-z]?\d+[a-z]?)\b").unwrap(), 0.95),
+        (
+            Regex::new(r"(?i)\b(?:apt\.?|apartment)\s*#?\s*([a-z]?\d+[a-z]?)\b").unwrap(),
+            0.95,
+        ),
         // "#204", "#3B" (explicit unit marker)
         (Regex::new(r"(?i)\B#([a-z]?\d+[a-z]?)\b").unwrap(), 0.85),
         // Standalone unit numbers at word boundaries: "204", "3B", "101A"
@@ -51,12 +56,56 @@ static UNIT_PATTERNS: Lazy<Vec<(Regex, f32)>> = Lazy::new(|| {
 // Common first names for person detection (subset for fast matching)
 static COMMON_NAMES: Lazy<std::collections::HashSet<&'static str>> = Lazy::new(|| {
     [
-        "john", "james", "robert", "michael", "william", "david", "richard", "joseph",
-        "thomas", "charles", "mary", "patricia", "jennifer", "linda", "elizabeth",
-        "barbara", "susan", "jessica", "sarah", "karen", "nancy", "lisa", "betty",
-        "chris", "alex", "sam", "taylor", "jordan", "casey", "morgan", "riley",
-        "mike", "joe", "bob", "bill", "jim", "tom", "dan", "dave", "steve", "matt",
-        "jen", "kate", "amy", "anna", "emma", "olivia", "sophia", "mia", "emily",
+        "john",
+        "james",
+        "robert",
+        "michael",
+        "william",
+        "david",
+        "richard",
+        "joseph",
+        "thomas",
+        "charles",
+        "mary",
+        "patricia",
+        "jennifer",
+        "linda",
+        "elizabeth",
+        "barbara",
+        "susan",
+        "jessica",
+        "sarah",
+        "karen",
+        "nancy",
+        "lisa",
+        "betty",
+        "chris",
+        "alex",
+        "sam",
+        "taylor",
+        "jordan",
+        "casey",
+        "morgan",
+        "riley",
+        "mike",
+        "joe",
+        "bob",
+        "bill",
+        "jim",
+        "tom",
+        "dan",
+        "dave",
+        "steve",
+        "matt",
+        "jen",
+        "kate",
+        "amy",
+        "anna",
+        "emma",
+        "olivia",
+        "sophia",
+        "mia",
+        "emily",
     ]
     .into_iter()
     .collect()
@@ -71,23 +120,22 @@ pub fn extract_entities(query: &str) -> ExtractionResult {
     for (pattern, confidence) in UNIT_PATTERNS.iter() {
         for cap in pattern.captures_iter(query) {
             if let (Some(full_match), Some(number_match)) = (cap.get(0), cap.get(1)) {
-                // Use the full match span for removal (e.g., "unit 204")
-                // but store just the number as the reference
                 let removal_span = (full_match.start(), full_match.end());
 
-                // Skip if this span overlaps with an already-extracted entity
-                if used_spans.iter().any(|&(s, e)| spans_overlap(removal_span, (s, e))) {
+                if used_spans
+                    .iter()
+                    .any(|&(s, e)| spans_overlap(removal_span, (s, e)))
+                {
                     continue;
                 }
 
-                // Skip pure numbers that are likely not unit numbers
                 let reference = number_match.as_str().to_string();
                 if is_likely_not_unit(&reference) {
                     continue;
                 }
 
                 entities.push(ExtractedEntity {
-                    entity_type: EntityType::Unit,
+                    entity_type: "unit".to_string(),
                     reference,
                     confidence: *confidence,
                     span: removal_span,
@@ -100,7 +148,10 @@ pub fn extract_entities(query: &str) -> ExtractionResult {
     // Extract person names (capitalized words that look like names)
     let name_entities = extract_person_names(query, &used_spans);
     for entity in name_entities {
-        if !used_spans.iter().any(|&(s, e)| spans_overlap(entity.span, (s, e))) {
+        if !used_spans
+            .iter()
+            .any(|&(s, e)| spans_overlap(entity.span, (s, e)))
+        {
             used_spans.push(entity.span);
             entities.push(entity);
         }
@@ -121,11 +172,12 @@ pub fn extract_entities(query: &str) -> ExtractionResult {
 fn extract_person_names(query: &str, used_spans: &[(usize, usize)]) -> Vec<ExtractedEntity> {
     let mut names = Vec::new();
 
-    // Find capitalized words that might be names
     let words: Vec<(usize, &str)> = query
         .match_indices(|c: char| c.is_alphabetic())
         .filter_map(|(i, _)| {
-            let end = query[i..].find(|c: char| !c.is_alphabetic()).unwrap_or(query.len() - i);
+            let end = query[i..]
+                .find(|c: char| !c.is_alphabetic())
+                .unwrap_or(query.len() - i);
             let word = &query[i..i + end];
             if word.len() >= 2 {
                 Some((i, word))
@@ -135,7 +187,6 @@ fn extract_person_names(query: &str, used_spans: &[(usize, usize)]) -> Vec<Extra
         })
         .collect();
 
-    // Look for capitalized words or known names
     for (idx, word) in &words {
         let span = (*idx, idx + word.len());
 
@@ -146,23 +197,20 @@ fn extract_person_names(query: &str, used_spans: &[(usize, usize)]) -> Vec<Extra
         let lower = word.to_lowercase();
         let first_char = word.chars().next().unwrap();
 
-        // Skip common intent trigger words
         if is_intent_keyword(&lower) {
             continue;
         }
 
         let confidence = if COMMON_NAMES.contains(lower.as_str()) {
-            // Known common name
             0.85
         } else if first_char.is_uppercase() && word.len() >= 3 {
-            // Capitalized word, might be a name
             0.65
         } else {
             continue;
         };
 
         names.push(ExtractedEntity {
-            entity_type: EntityType::Person,
+            entity_type: "person".to_string(),
             reference: word.to_string(),
             confidence,
             span,
@@ -177,12 +225,10 @@ fn spans_overlap(a: (usize, usize), b: (usize, usize)) -> bool {
 }
 
 fn is_likely_not_unit(reference: &str) -> bool {
-    // Single digit is rarely a unit
     if reference.len() == 1 && reference.chars().all(|c| c.is_ascii_digit()) {
         return true;
     }
 
-    // Years (1900-2099) are not units
     if let Ok(n) = reference.parse::<u32>() {
         if (1900..=2099).contains(&n) {
             return true;
@@ -195,15 +241,34 @@ fn is_likely_not_unit(reference: &str) -> bool {
 fn is_intent_keyword(word: &str) -> bool {
     matches!(
         word,
-        "show" | "find" | "search" | "list" | "get" | "view" | "display" |
-        "new" | "create" | "add" | "register" |
-        "go" | "to" | "open" | "navigate" |
-        "units" | "unit" | "residents" | "resident" | "people" | "person" |
-        "vehicles" | "vehicle" | "cars" | "car" | "passes" | "pass" |
-        "leases" | "lease" | "team" | "staff" | "members" |
-        "vacant" | "occupied" | "active" | "expired" | "recent" | "overdue" |
-        "help" | "settings" | "dashboard" | "parking" | "leasing" | "reports" |
-        "the" | "in" | "for" | "at" | "from" | "with" | "near" | "of" | "and" | "or"
+        "show"
+            | "find"
+            | "search"
+            | "list"
+            | "get"
+            | "view"
+            | "display"
+            | "new"
+            | "create"
+            | "add"
+            | "register"
+            | "go"
+            | "to"
+            | "open"
+            | "navigate"
+            | "help"
+            | "settings"
+            | "dashboard"
+            | "the"
+            | "in"
+            | "for"
+            | "at"
+            | "from"
+            | "with"
+            | "near"
+            | "of"
+            | "and"
+            | "or"
     )
 }
 
@@ -229,7 +294,6 @@ fn build_remaining_query(query: &str, spans: &[(usize, usize)]) -> String {
         result.push_str(&query[last_end..]);
     }
 
-    // Clean up extra whitespace
     result.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -241,7 +305,7 @@ mod tests {
     fn test_extract_unit_explicit() {
         let result = extract_entities("unit 204");
         assert_eq!(result.entities.len(), 1);
-        assert_eq!(result.entities[0].entity_type, EntityType::Unit);
+        assert_eq!(result.entities[0].entity_type, "unit");
         assert_eq!(result.entities[0].reference, "204");
         assert!(result.entities[0].confidence >= 0.9);
     }
@@ -250,14 +314,14 @@ mod tests {
     fn test_extract_unit_apt() {
         let result = extract_entities("apt 3B");
         assert_eq!(result.entities.len(), 1);
-        assert_eq!(result.entities[0].entity_type, EntityType::Unit);
+        assert_eq!(result.entities[0].entity_type, "unit");
         assert_eq!(result.entities[0].reference, "3B");
     }
 
     #[test]
     fn test_extract_unit_hash() {
         let result = extract_entities("show #101");
-        let unit = result.by_type(EntityType::Unit);
+        let unit = result.by_type("unit");
         assert!(unit.is_some());
         assert_eq!(unit.unwrap().reference, "101");
     }
@@ -267,13 +331,13 @@ mod tests {
         let result = extract_entities("204");
         assert_eq!(result.entities.len(), 1);
         assert_eq!(result.entities[0].reference, "204");
-        assert!(result.entities[0].confidence < 0.7); // Lower confidence
+        assert!(result.entities[0].confidence < 0.7);
     }
 
     #[test]
     fn test_extract_person_name() {
         let result = extract_entities("find John");
-        let person = result.by_type(EntityType::Person);
+        let person = result.by_type("person");
         assert!(person.is_some());
         assert_eq!(person.unwrap().reference, "John");
     }
@@ -281,7 +345,7 @@ mod tests {
     #[test]
     fn test_extract_common_name_lowercase() {
         let result = extract_entities("find john");
-        let person = result.by_type(EntityType::Person);
+        let person = result.by_type("person");
         assert!(person.is_some());
         assert_eq!(person.unwrap().reference, "john");
     }
@@ -289,8 +353,8 @@ mod tests {
     #[test]
     fn test_extract_mixed() {
         let result = extract_entities("show John in unit 204");
-        assert!(result.by_type(EntityType::Person).is_some());
-        assert!(result.by_type(EntityType::Unit).is_some());
+        assert!(result.by_type("person").is_some());
+        assert!(result.by_type("unit").is_some());
     }
 
     #[test]
@@ -302,16 +366,14 @@ mod tests {
     #[test]
     fn test_no_false_positive_year() {
         let result = extract_entities("lease from 2024");
-        // 2024 should be filtered out as a year, not a unit
-        let unit = result.by_type(EntityType::Unit);
+        let unit = result.by_type("unit");
         assert!(unit.is_none());
     }
 
     #[test]
     fn test_skip_intent_keywords() {
         let result = extract_entities("show units");
-        // "show" and "units" should not be extracted as person names
-        let person = result.by_type(EntityType::Person);
+        let person = result.by_type("person");
         assert!(person.is_none());
     }
 }

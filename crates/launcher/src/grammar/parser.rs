@@ -64,19 +64,24 @@ fn parse_entity_action(input: &str) -> IResult<&str, ParsedQuery> {
             preceded(char('/'), alphanumeric1),
             opt(preceded(space1, rest)),
         )),
-        |(entity, _, action, payload): (&str, &str, &str, Option<&str>)| ParsedQuery::EntityAction {
-            entity: entity.to_string(),
-            action: action.to_string(),
-            payload: payload
-                .map(|s| s.trim().to_string())
-                .filter(|s| !s.is_empty()),
+        |(entity, _, action, payload): (&str, &str, &str, Option<&str>)| {
+            ParsedQuery::EntityAction {
+                entity: entity.to_string(),
+                action: action.to_string(),
+                payload: payload
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty()),
+            }
         },
     )(input)
 }
 
 fn parse_contextual_action(input: &str) -> IResult<&str, ParsedQuery> {
     map(
-        tuple((preceded(char('/'), alphanumeric1), opt(preceded(space1, rest)))),
+        tuple((
+            preceded(char('/'), alphanumeric1),
+            opt(preceded(space1, rest)),
+        )),
         |(action, payload): (&str, Option<&str>)| ParsedQuery::ContextualAction {
             action: action.to_string(),
             payload: payload
@@ -87,8 +92,7 @@ fn parse_contextual_action(input: &str) -> IResult<&str, ParsedQuery> {
 }
 
 fn parse_entity(input: &str) -> IResult<&str, ParsedQuery> {
-    let (remaining, id) =
-        recognize(take_while1(|c: char| c.is_alphanumeric() || c == '-'))(input)?;
+    let (remaining, id) = recognize(take_while1(|c: char| c.is_alphanumeric() || c == '-'))(input)?;
 
     if !remaining.is_empty() {
         return Err(nom::Err::Error(nom::error::Error::new(

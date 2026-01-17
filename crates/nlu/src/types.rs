@@ -214,7 +214,11 @@ pub struct ExecutionContext {
 }
 
 impl ExecutionContext {
-    pub fn new(scope_id: impl Into<String>, user_id: impl Into<String>, user_role: impl Into<String>) -> Self {
+    pub fn new(
+        scope_id: impl Into<String>,
+        user_id: impl Into<String>,
+        user_role: impl Into<String>,
+    ) -> Self {
         Self {
             scope_id: scope_id.into(),
             user_id: user_id.into(),

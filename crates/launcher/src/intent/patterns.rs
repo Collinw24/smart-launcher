@@ -3,8 +3,6 @@
 //! Defines the vocabulary of trigger words/phrases that map to intents.
 //! These patterns are compiled into an FST for fast matching.
 
-use crate::search::EntityType;
-
 use super::types::{
     ActionIntent, CreateIntent, Intent, NavigateIntent, NavigationDestination, SearchFilter,
     SearchIntent,
@@ -32,89 +30,65 @@ pub static PATTERNS: &[IntentPattern] = &[
         consumes_next_word: false,
     },
     // ==========================================================================
-    // TYPE-SPECIFIC SEARCH - "units", "residents", "vehicles", etc.
+    // TYPE-SPECIFIC SEARCH - common entity type keywords
     // ==========================================================================
     IntentPattern {
         triggers: &["units", "unit", "apartments", "apt", "apts"],
-        intent_builder: |_| Intent::Search(SearchIntent::typed(EntityType::Unit)),
+        intent_builder: |_| Intent::Search(SearchIntent::typed("unit")),
         consumes_next_word: false,
     },
     IntentPattern {
-        triggers: &["residents", "resident", "people", "person", "persons", "tenants", "tenant"],
-        intent_builder: |_| Intent::Search(SearchIntent::typed(EntityType::Person)),
+        triggers: &[
+            "users",
+            "user",
+            "people",
+            "person",
+            "persons",
+            "customers",
+            "customer",
+        ],
+        intent_builder: |_| Intent::Search(SearchIntent::typed("person")),
         consumes_next_word: false,
     },
     IntentPattern {
-        triggers: &["vehicles", "vehicle", "cars", "car"],
-        intent_builder: |_| Intent::Search(SearchIntent::typed(EntityType::Vehicle)),
+        triggers: &["products", "product", "items", "item"],
+        intent_builder: |_| Intent::Search(SearchIntent::typed("product")),
         consumes_next_word: false,
     },
     IntentPattern {
-        triggers: &["passes", "pass", "parking passes", "parking pass"],
-        intent_builder: |_| Intent::Search(SearchIntent::typed(EntityType::Pass)),
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["leases", "lease", "contracts", "contract"],
-        intent_builder: |_| Intent::Search(SearchIntent::typed(EntityType::Lease)),
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["team", "staff", "members", "users"],
-        intent_builder: |_| Intent::Search(SearchIntent::typed(EntityType::TeamMember)),
+        triggers: &["orders", "order", "transactions", "transaction"],
+        intent_builder: |_| Intent::Search(SearchIntent::typed("order")),
         consumes_next_word: false,
     },
     // ==========================================================================
-    // FILTER PATTERNS - "vacant", "occupied", "overdue", etc.
+    // FILTER PATTERNS - "active", "recent", "overdue", etc.
     // ==========================================================================
     IntentPattern {
-        triggers: &["vacant", "empty", "available", "unoccupied"],
-        intent_builder: |_| {
-            Intent::Search(
-                SearchIntent::typed(EntityType::Unit)
-                    .with_filter(SearchFilter::Status { value: "vacant".to_string() }),
-            )
+        triggers: &["active"],
+        intent_builder: |remaining| {
+            let mut intent = parse_search_modifiers(remaining);
+            intent.filters.push(SearchFilter::Status {
+                value: "active".to_string(),
+            });
+            Intent::Search(intent)
         },
         consumes_next_word: false,
     },
     IntentPattern {
-        triggers: &["occupied", "rented", "leased"],
-        intent_builder: |_| {
-            Intent::Search(
-                SearchIntent::typed(EntityType::Unit)
-                    .with_filter(SearchFilter::Status { value: "occupied".to_string() }),
-            )
+        triggers: &["overdue", "late"],
+        intent_builder: |remaining| {
+            let mut intent = parse_search_modifiers(remaining);
+            intent.filters.push(SearchFilter::Overdue);
+            Intent::Search(intent)
         },
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["overdue", "late", "delinquent", "past due"],
-        intent_builder: |_| Intent::Search(SearchIntent::default().with_filter(SearchFilter::Overdue)),
         consumes_next_word: false,
     },
     IntentPattern {
         triggers: &["recent", "recently", "latest"],
-        intent_builder: |_| Intent::Search(SearchIntent::default().with_filter(SearchFilter::Recent)),
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["active"],
-        intent_builder: |_| {
-            Intent::Search(
-                SearchIntent::default().with_filter(SearchFilter::Status {
-                    value: "active".to_string(),
-                }),
-            )
-        },
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["expired"],
-        intent_builder: |_| {
-            Intent::Search(
-                SearchIntent::typed(EntityType::Pass)
-                    .with_filter(SearchFilter::Status { value: "expired".to_string() }),
-            )
+        intent_builder: |remaining| {
+            let mut intent = parse_search_modifiers(remaining);
+            intent.filters.push(SearchFilter::Recent);
+            Intent::Search(intent)
         },
         consumes_next_word: false,
     },
@@ -122,7 +96,7 @@ pub static PATTERNS: &[IntentPattern] = &[
     // CREATE PATTERNS - "new", "create", "add"
     // ==========================================================================
     IntentPattern {
-        triggers: &["new", "create", "add", "register", "issue"],
+        triggers: &["new", "create", "add", "register"],
         intent_builder: |remaining| {
             if let Some(entity_type) = parse_entity_type(remaining) {
                 Intent::Create(CreateIntent::new(entity_type))
@@ -136,37 +110,16 @@ pub static PATTERNS: &[IntentPattern] = &[
     // ACTION PATTERNS - specific actions
     // ==========================================================================
     IntentPattern {
-        triggers: &["revoke", "cancel", "void"],
+        triggers: &["delete", "remove", "cancel"],
         intent_builder: |remaining| {
-            Intent::Action(ActionIntent::new("revoke").with_target(remaining.to_string()))
+            Intent::Action(ActionIntent::new("delete").with_target(remaining.to_string()))
         },
         consumes_next_word: false,
     },
     IntentPattern {
-        triggers: &["extend", "renew"],
+        triggers: &["update", "edit", "modify"],
         intent_builder: |remaining| {
-            Intent::Action(ActionIntent::new("extend").with_target(remaining.to_string()))
-        },
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["replace"],
-        intent_builder: |remaining| {
-            Intent::Action(ActionIntent::new("replace").with_target(remaining.to_string()))
-        },
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["move out", "moveout", "move-out"],
-        intent_builder: |remaining| {
-            Intent::Action(ActionIntent::new("move_out").with_target(remaining.to_string()))
-        },
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["move in", "movein", "move-in"],
-        intent_builder: |remaining| {
-            Intent::Action(ActionIntent::new("move_in").with_target(remaining.to_string()))
+            Intent::Action(ActionIntent::new("update").with_target(remaining.to_string()))
         },
         consumes_next_word: false,
     },
@@ -191,21 +144,6 @@ pub static PATTERNS: &[IntentPattern] = &[
         intent_builder: |_| Intent::Navigate(NavigateIntent::to(NavigationDestination::Settings)),
         consumes_next_word: false,
     },
-    IntentPattern {
-        triggers: &["parking"],
-        intent_builder: |_| Intent::Navigate(NavigateIntent::to(NavigationDestination::Parking)),
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["leasing"],
-        intent_builder: |_| Intent::Navigate(NavigateIntent::to(NavigationDestination::Leasing)),
-        consumes_next_word: false,
-    },
-    IntentPattern {
-        triggers: &["reports", "report", "analytics"],
-        intent_builder: |_| Intent::Navigate(NavigateIntent::to(NavigationDestination::Reports)),
-        consumes_next_word: false,
-    },
     // ==========================================================================
     // HELP PATTERNS
     // ==========================================================================
@@ -228,16 +166,6 @@ fn parse_search_modifiers(text: &str) -> SearchIntent {
         }
 
         match *word {
-            "vacant" | "empty" | "available" => {
-                intent.filters.push(SearchFilter::Status {
-                    value: "vacant".to_string(),
-                });
-            }
-            "occupied" | "rented" => {
-                intent.filters.push(SearchFilter::Status {
-                    value: "occupied".to_string(),
-                });
-            }
             "overdue" | "late" => {
                 intent.filters.push(SearchFilter::Overdue);
             }
@@ -249,11 +177,6 @@ fn parse_search_modifiers(text: &str) -> SearchIntent {
                     value: "active".to_string(),
                 });
             }
-            "expired" => {
-                intent.filters.push(SearchFilter::Status {
-                    value: "expired".to_string(),
-                });
-            }
             _ => {}
         }
     }
@@ -261,22 +184,20 @@ fn parse_search_modifiers(text: &str) -> SearchIntent {
     intent
 }
 
-fn parse_entity_type(text: &str) -> Option<EntityType> {
+fn parse_entity_type(text: &str) -> Option<String> {
     let first_word = text.split_whitespace().next()?;
     word_to_entity_type(first_word)
 }
 
-fn word_to_entity_type(word: &str) -> Option<EntityType> {
+fn word_to_entity_type(word: &str) -> Option<String> {
     match word.to_lowercase().as_str() {
-        "unit" | "units" | "apartment" | "apartments" | "apt" | "apts" => Some(EntityType::Unit),
-        "resident" | "residents" | "person" | "people" | "tenant" | "tenants" => {
-            Some(EntityType::Person)
+        "unit" | "units" | "apartment" | "apartments" | "apt" | "apts" => Some("unit".to_string()),
+        "user" | "users" | "person" | "people" | "customer" | "customers" => {
+            Some("person".to_string())
         }
-        "vehicle" | "vehicles" | "car" | "cars" => Some(EntityType::Vehicle),
-        "pass" | "passes" => Some(EntityType::Pass),
-        "guest" | "guests" | "visitor" | "visitors" => Some(EntityType::GuestPass),
-        "lease" | "leases" | "contract" | "contracts" => Some(EntityType::Lease),
-        "team" | "staff" | "member" | "members" | "user" | "users" => Some(EntityType::TeamMember),
+        "product" | "products" | "item" | "items" => Some("product".to_string()),
+        "order" | "orders" | "transaction" | "transactions" => Some("order".to_string()),
+        "document" | "documents" | "file" | "files" => Some("document".to_string()),
         _ => None,
     }
 }
@@ -288,12 +209,6 @@ fn parse_navigation_destination(text: &str) -> NavigationDestination {
     match first_word {
         "dashboard" | "home" | "main" => NavigationDestination::Dashboard,
         "settings" | "config" | "preferences" => NavigationDestination::Settings,
-        "units" | "apartments" => NavigationDestination::Units,
-        "residents" | "people" | "tenants" => NavigationDestination::Residents,
-        "parking" | "vehicles" | "passes" => NavigationDestination::Parking,
-        "leasing" | "leases" => NavigationDestination::Leasing,
-        "team" | "staff" | "members" => NavigationDestination::Team,
-        "reports" | "analytics" => NavigationDestination::Reports,
         _ => NavigationDestination::Custom(text.to_string()),
     }
 }
@@ -304,15 +219,18 @@ mod tests {
 
     #[test]
     fn test_parse_search_modifiers() {
-        let intent = parse_search_modifiers("vacant units");
-        assert_eq!(intent.entity_type, Some(EntityType::Unit));
-        assert!(intent.filters.iter().any(|f| matches!(f, SearchFilter::Status { value } if value == "vacant")));
+        let intent = parse_search_modifiers("active users");
+        assert_eq!(intent.entity_type, Some("person".to_string()));
+        assert!(intent
+            .filters
+            .iter()
+            .any(|f| matches!(f, SearchFilter::Status { value } if value == "active")));
     }
 
     #[test]
     fn test_word_to_entity_type() {
-        assert_eq!(word_to_entity_type("units"), Some(EntityType::Unit));
-        assert_eq!(word_to_entity_type("residents"), Some(EntityType::Person));
+        assert_eq!(word_to_entity_type("units"), Some("unit".to_string()));
+        assert_eq!(word_to_entity_type("users"), Some("person".to_string()));
         assert_eq!(word_to_entity_type("xyz"), None);
     }
 }

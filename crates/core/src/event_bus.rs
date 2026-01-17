@@ -32,9 +32,8 @@ pub enum EventBusError {
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Type alias for event handler closures.
-pub type EventHandlerFn = Arc<
-    dyn Fn(DomainEvent, PgPool) -> BoxFuture<'static, Result<(), EventBusError>> + Send + Sync,
->;
+pub type EventHandlerFn =
+    Arc<dyn Fn(DomainEvent, PgPool) -> BoxFuture<'static, Result<(), EventBusError>> + Send + Sync>;
 
 /// Definition of an event handler for the Module trait.
 #[derive(Debug, Clone)]

@@ -28,15 +28,6 @@ pub enum LauncherError {
     Internal(String),
 }
 
-impl From<crm_core::PropertyAccessError> for LauncherError {
-    fn from(err: crm_core::PropertyAccessError) -> Self {
-        match err {
-            crm_core::PropertyAccessError::Forbidden => LauncherError::Forbidden,
-            crm_core::PropertyAccessError::Database(e) => LauncherError::Database(e),
-        }
-    }
-}
-
 impl IntoResponse for LauncherError {
     fn into_response(self) -> Response {
         let (status, message, details) = match self {
@@ -47,15 +38,9 @@ impl IntoResponse for LauncherError {
             LauncherError::InvalidQuery(ref msg) => {
                 (StatusCode::BAD_REQUEST, "Invalid query", Some(msg.clone()))
             }
-            LauncherError::PropertyNotFound => {
-                (StatusCode::NOT_FOUND, "Property not found", None)
-            }
-            LauncherError::Unauthorized => {
-                (StatusCode::UNAUTHORIZED, "Unauthorized", None)
-            }
-            LauncherError::Forbidden => {
-                (StatusCode::FORBIDDEN, "Forbidden", None)
-            }
+            LauncherError::PropertyNotFound => (StatusCode::NOT_FOUND, "Property not found", None),
+            LauncherError::Unauthorized => (StatusCode::UNAUTHORIZED, "Unauthorized", None),
+            LauncherError::Forbidden => (StatusCode::FORBIDDEN, "Forbidden", None),
             LauncherError::Internal(ref err) => {
                 tracing::error!("Launcher internal error: {}", err);
                 (StatusCode::INTERNAL_SERVER_ERROR, "Internal error", None)

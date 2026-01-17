@@ -51,7 +51,10 @@
 //! - **Temporal (5%)**: Time-of-day patterns
 
 use axum::extract::FromRef;
-use axum::{routing::{get, post}, Router};
+use axum::{
+    routing::{get, post},
+    Router,
+};
 use sqlx::PgPool;
 use std::sync::Arc;
 
@@ -63,19 +66,22 @@ pub mod context;
 pub mod error;
 pub mod grammar;
 pub mod intent;
+pub mod nlu_handlers;
 pub mod prefetch;
 pub mod search;
+pub mod session;
 pub mod settings;
 pub mod signals;
 
 mod handlers;
 
-pub use error::LauncherError;
-pub use search::{
-    SearchProvider, SearchRegistry, SearchResult, SearchParams, SearchResponse,
-    SuggestionsParams, SuggestionsResponse, MatchType, DeepPath, TantivyService,
-};
 pub use commands::LauncherCommand;
+pub use error::LauncherError;
+pub use nlu_handlers::NluState;
+pub use search::{
+    DeepPath, MatchType, SearchParams, SearchProvider, SearchRegistry, SearchResponse,
+    SearchResult, SuggestionsParams, SuggestionsResponse, TantivyService,
+};
 
 /// Combined state for launcher handlers.
 ///
@@ -166,4 +172,34 @@ pub async fn create_state(pool: PgPool, registry: SearchRegistry) -> LauncherSta
 pub async fn create_router(pool: PgPool, registry: SearchRegistry) -> Router {
     let state = create_state(pool, registry).await;
     router().with_state(state)
+}
+
+/// Create an NLU-enabled router with the provided state and NLU configuration.
+///
+/// # Example
+///
+/// ```ignore
+/// use nlu::{ProviderRegistry, ActionRegistry};
+///
+/// let mut providers = ProviderRegistry::new();
+/// providers.register(Arc::new(MyClaudeProvider::new(api_key)));
+///
+/// let mut actions = ActionRegistry::new();
+/// actions.register(Arc::new(CreateOrderAction));
+///
+/// let router = nlu_router(NluState {
+///     providers: Arc::new(providers),
+///     actions: Arc::new(actions),
+/// });
+///
+/// // Merge with main launcher router
+/// let app = launcher::router()
+///     .merge(router)
+///     .with_state(state);
+/// ```
+pub fn nlu_router() -> Router<LauncherState> {
+    Router::new()
+        .route("/nlu/parse", post(nlu_handlers::parse_command))
+        .route("/nlu/execute", post(nlu_handlers::execute_plan))
+        .route("/nlu/actions", get(nlu_handlers::list_actions))
 }

@@ -17,6 +17,7 @@ repository = "https://git.luxiumdigital.net/public-releases/smart-launcher"
 # Internal crates
 crm-core = { path = "crates/core" }
 search = { path = "crates/search" }
+nlu = { path = "crates/nlu" }
 
 # Async
 async-trait = "0.1"

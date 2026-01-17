@@ -2,14 +2,12 @@
 //!
 //! Tracks common sequences of actions to predict what users will do next.
 //! Examples:
-//! - Unit → Person → Vehicle (resident lookup flow)
-//! - Vehicle → Pass → GuestPass (parking management flow)
-//! - Person → Unit → Vehicles (resident check flow)
+//! - Person → Order → Document (customer order flow)
+//! - Product → Order → Invoice (sales flow)
+//! - User → Settings → Document (configuration flow)
 
-use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
-
-use crate::search::EntityType;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SequencePattern {
@@ -31,15 +29,14 @@ impl SequenceLearner {
     }
 
     pub fn record_transition(&mut self, from_type: &str, to_type: &str) {
-        *self.transitions
+        *self
+            .transitions
             .entry(from_type.to_string())
             .or_default()
             .entry(to_type.to_string())
             .or_insert(0) += 1;
 
-        *self.total_from
-            .entry(from_type.to_string())
-            .or_insert(0) += 1;
+        *self.total_from.entry(from_type.to_string()).or_insert(0) += 1;
     }
 
     pub fn get_predictions(&self, from_type: &str, min_confidence: f64) -> Vec<SequencePattern> {
@@ -63,7 +60,11 @@ impl SequenceLearner {
             .filter(|p| p.confidence >= min_confidence)
             .collect();
 
-        patterns.sort_by(|a, b| b.confidence.partial_cmp(&a.confidence).unwrap_or(std::cmp::Ordering::Equal));
+        patterns.sort_by(|a, b| {
+            b.confidence
+                .partial_cmp(&a.confidence)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         patterns
     }
 
@@ -77,111 +78,78 @@ impl SequenceLearner {
 pub fn get_default_patterns() -> Vec<SequencePattern> {
     vec![
         SequencePattern {
-            from_type: "unit".to_string(),
-            to_type: "person".to_string(),
+            from_type: "person".to_string(),
+            to_type: "order".to_string(),
             count: 100,
             confidence: 0.45,
         },
         SequencePattern {
-            from_type: "unit".to_string(),
-            to_type: "vehicle".to_string(),
+            from_type: "person".to_string(),
+            to_type: "document".to_string(),
             count: 80,
             confidence: 0.35,
         },
         SequencePattern {
-            from_type: "person".to_string(),
-            to_type: "vehicle".to_string(),
-            count: 70,
-            confidence: 0.40,
-        },
-        SequencePattern {
-            from_type: "person".to_string(),
-            to_type: "unit".to_string(),
-            count: 60,
-            confidence: 0.35,
-        },
-        SequencePattern {
-            from_type: "vehicle".to_string(),
-            to_type: "pass".to_string(),
+            from_type: "product".to_string(),
+            to_type: "order".to_string(),
             count: 90,
             confidence: 0.50,
         },
         SequencePattern {
-            from_type: "vehicle".to_string(),
-            to_type: "unit".to_string(),
-            count: 40,
-            confidence: 0.25,
+            from_type: "order".to_string(),
+            to_type: "person".to_string(),
+            count: 70,
+            confidence: 0.40,
         },
         SequencePattern {
-            from_type: "pass".to_string(),
-            to_type: "vehicle".to_string(),
-            count: 50,
-            confidence: 0.30,
-        },
-        SequencePattern {
-            from_type: "pass".to_string(),
-            to_type: "unit".to_string(),
-            count: 45,
-            confidence: 0.28,
+            from_type: "order".to_string(),
+            to_type: "document".to_string(),
+            count: 60,
+            confidence: 0.35,
         },
     ]
 }
 
-pub fn predict_next_entity_type(current_type: EntityType) -> Option<(EntityType, f64)> {
-    let current = current_type.as_str();
+pub fn predict_next_entity_type(current_type: &str) -> Option<(String, f64)> {
     let patterns = get_default_patterns();
 
     patterns
         .iter()
-        .filter(|p| p.from_type == current)
-        .max_by(|a, b| a.confidence.partial_cmp(&b.confidence).unwrap_or(std::cmp::Ordering::Equal))
-        .and_then(|p| {
-            let entity_type = match p.to_type.as_str() {
-                "unit" => EntityType::Unit,
-                "person" => EntityType::Person,
-                "vehicle" => EntityType::Vehicle,
-                "pass" => EntityType::Pass,
-                "guest_pass" => EntityType::GuestPass,
-                "setting" => EntityType::Setting,
-                _ => return None,
-            };
-            Some((entity_type, p.confidence))
+        .filter(|p| p.from_type == current_type)
+        .max_by(|a, b| {
+            a.confidence
+                .partial_cmp(&b.confidence)
+                .unwrap_or(std::cmp::Ordering::Equal)
         })
+        .map(|p| (p.to_type.clone(), p.confidence))
 }
 
-pub fn get_sequence_boost(current_type: EntityType, candidate_type: EntityType) -> f64 {
+pub fn get_sequence_boost(current_type: &str, candidate_type: &str) -> f64 {
     let patterns = get_default_patterns();
-    let current = current_type.as_str();
-    let candidate = candidate_type.as_str();
 
     patterns
         .iter()
-        .find(|p| p.from_type == current && p.to_type == candidate)
+        .find(|p| p.from_type == current_type && p.to_type == candidate_type)
         .map(|p| p.confidence * 0.3)
         .unwrap_or(0.0)
 }
 
-pub fn get_deep_path_predictions(current_type: EntityType) -> Vec<(&'static str, &'static str, f64)> {
+pub fn get_deep_path_predictions(current_type: &str) -> Vec<(&'static str, &'static str, f64)> {
     match current_type {
-        EntityType::Unit => vec![
-            ("Residents", "?tab=residents", 0.45),
-            ("Vehicles", "?tab=vehicles", 0.35),
-            ("Guest Passes", "?tab=guests", 0.15),
-        ],
-        EntityType::Person => vec![
-            ("Vehicles", "?tab=vehicles", 0.40),
-            ("Passes", "?tab=passes", 0.35),
+        "person" => vec![
+            ("Orders", "?tab=orders", 0.45),
+            ("Documents", "?tab=documents", 0.35),
             ("Activity", "?tab=activity", 0.20),
         ],
-        EntityType::Vehicle => vec![
-            ("Issue Pass", "#issue-pass", 0.50),
-            ("Pass History", "?tab=passes", 0.30),
-            ("Violations", "?tab=violations", 0.15),
+        "product" => vec![
+            ("Details", "?tab=details", 0.40),
+            ("Inventory", "?tab=inventory", 0.35),
+            ("Orders", "?tab=orders", 0.25),
         ],
-        EntityType::Pass => vec![
-            ("History", "?tab=history", 0.35),
-            ("Vehicle", "?ref=vehicle", 0.30),
-            ("Unit", "?ref=unit", 0.25),
+        "order" => vec![
+            ("Items", "?tab=items", 0.50),
+            ("History", "?tab=history", 0.30),
+            ("Documents", "?tab=documents", 0.20),
         ],
         _ => vec![],
     }
@@ -194,34 +162,34 @@ mod tests {
     #[test]
     fn test_sequence_learner() {
         let mut learner = SequenceLearner::new();
-        learner.record_transition("unit", "person");
-        learner.record_transition("unit", "person");
-        learner.record_transition("unit", "vehicle");
+        learner.record_transition("person", "order");
+        learner.record_transition("person", "order");
+        learner.record_transition("person", "document");
 
-        let predictions = learner.get_predictions("unit", 0.0);
+        let predictions = learner.get_predictions("person", 0.0);
         assert_eq!(predictions.len(), 2);
 
         let first = &predictions[0];
-        assert_eq!(first.to_type, "person");
+        assert_eq!(first.to_type, "order");
         assert!((first.confidence - 0.666).abs() < 0.01);
     }
 
     #[test]
     fn test_predict_next() {
-        let prediction = predict_next_entity_type(EntityType::Vehicle);
+        let prediction = predict_next_entity_type("product");
         assert!(prediction.is_some());
 
         let (entity_type, confidence) = prediction.unwrap();
-        assert_eq!(entity_type, EntityType::Pass);
+        assert_eq!(entity_type, "order");
         assert!(confidence >= 0.4);
     }
 
     #[test]
     fn test_sequence_boost() {
-        let boost = get_sequence_boost(EntityType::Vehicle, EntityType::Pass);
+        let boost = get_sequence_boost("product", "order");
         assert!(boost > 0.0);
 
-        let no_boost = get_sequence_boost(EntityType::Setting, EntityType::Vehicle);
+        let no_boost = get_sequence_boost("setting", "product");
         assert_eq!(no_boost, 0.0);
     }
 }

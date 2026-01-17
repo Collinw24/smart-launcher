@@ -19,11 +19,15 @@ impl FeedbackProcessor {
 
     pub async fn on_selection(&self, user_id: &str, selected_type: &str, shown_types: &[String]) {
         let bias_key = Cache::key(&["launcher", "user", user_id, "type_bias"]);
-        self.cache.hincrby_capped(&bias_key, selected_type, SELECTION_BOOST, BIAS_CAP).await;
+        self.cache
+            .hincrby_capped(&bias_key, selected_type, SELECTION_BOOST, BIAS_CAP)
+            .await;
 
         for alt_type in shown_types {
             if alt_type != selected_type {
-                self.cache.hincrby_capped(&bias_key, alt_type, -ALTERNATIVE_PENALTY, BIAS_CAP).await;
+                self.cache
+                    .hincrby_capped(&bias_key, alt_type, -ALTERNATIVE_PENALTY, BIAS_CAP)
+                    .await;
             }
         }
         self.cache.expire(&bias_key, USER_SIGNALS_TTL).await;
@@ -38,6 +42,8 @@ impl FeedbackProcessor {
 
     pub async fn bump_trending(&self, property_id: &str, entity_key: &str) {
         let trending_key = Cache::key(&["launcher", "property", property_id, "trending"]);
-        self.cache.zincrby(&trending_key, entity_key, TRENDING_BOOST).await;
+        self.cache
+            .zincrby(&trending_key, entity_key, TRENDING_BOOST)
+            .await;
     }
 }

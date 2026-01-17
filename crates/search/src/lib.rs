@@ -65,18 +65,18 @@
 //! }
 //! ```
 
-mod error;
-mod traits;
 mod engine;
+mod error;
 mod schema;
+mod traits;
 
 pub mod index;
 pub mod query;
 
-pub use error::{SearchError, Result};
-pub use traits::{Searchable, SearchField, FieldType};
-pub use engine::{SearchEngine, SearchConfig};
+pub use engine::{SearchConfig, SearchEngine};
+pub use error::{Result, SearchError};
 pub use schema::{Document, SearchHit};
+pub use traits::{FieldType, SearchField, Searchable};
 
 /// Re-export tantivy types that users might need
 pub use tantivy::Score;

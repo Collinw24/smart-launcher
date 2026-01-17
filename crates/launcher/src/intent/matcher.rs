@@ -101,8 +101,12 @@ impl IntentMatcher {
         // For patterns that consume the next word (e.g., "new pass", "go to settings"):
         // - The consumed word is passed to the intent builder
         // - Everything after becomes the remaining query
-        let (intent_input, remaining) = if pattern.consumes_next_word && !remaining_words.is_empty() {
-            (remaining_words[0].to_string(), remaining_words[1..].join(" "))
+        let (intent_input, remaining) = if pattern.consumes_next_word && !remaining_words.is_empty()
+        {
+            (
+                remaining_words[0].to_string(),
+                remaining_words[1..].join(" "),
+            )
         } else {
             let joined = remaining_words.join(" ");
             (joined.clone(), joined)
@@ -163,14 +167,13 @@ pub fn suggest_intents(prefix: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::search::EntityType;
 
     #[test]
     fn test_show_units() {
         let result = detect_intent("show units");
         match result.intent {
             Intent::Search(s) => {
-                assert_eq!(s.entity_type, Some(EntityType::Unit));
+                assert_eq!(s.entity_type, Some("unit".to_string()));
             }
             _ => panic!("Expected Search intent"),
         }
@@ -178,11 +181,11 @@ mod tests {
     }
 
     #[test]
-    fn test_vacant_units() {
-        let result = detect_intent("vacant units");
+    fn test_active_users() {
+        let result = detect_intent("active users");
         match result.intent {
             Intent::Search(s) => {
-                assert_eq!(s.entity_type, Some(EntityType::Unit));
+                assert_eq!(s.entity_type, Some("person".to_string()));
                 assert!(!s.filters.is_empty());
             }
             _ => panic!("Expected Search intent with filters"),
@@ -190,11 +193,11 @@ mod tests {
     }
 
     #[test]
-    fn test_new_pass() {
-        let result = detect_intent("new pass");
+    fn test_new_product() {
+        let result = detect_intent("new product");
         match result.intent {
             Intent::Create(c) => {
-                assert_eq!(c.entity_type, EntityType::Pass);
+                assert_eq!(c.entity_type, "product");
             }
             _ => panic!("Expected Create intent, got {:?}", result.intent),
         }

@@ -36,7 +36,6 @@
 mod grouping;
 mod models;
 mod provider;
-mod queries;
 mod ranking;
 mod registry;
 mod tantivy;
@@ -44,7 +43,6 @@ mod tantivy;
 pub use grouping::*;
 pub use models::*;
 pub use provider::*;
-pub use queries::*;
 pub use ranking::*;
 pub use registry::*;
 pub use tantivy::TantivyService;

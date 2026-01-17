@@ -193,7 +193,9 @@ pub fn extract_json(text: &str) -> NluResult<String> {
             .unwrap_or(after_start);
 
         if let Some(end) = trimmed[content_start..].find("```") {
-            return Ok(trimmed[content_start..content_start + end].trim().to_string());
+            return Ok(trimmed[content_start..content_start + end]
+                .trim()
+                .to_string());
         }
     }
 

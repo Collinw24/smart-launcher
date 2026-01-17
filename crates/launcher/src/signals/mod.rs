@@ -39,7 +39,10 @@ pub async fn load_user_signals(
         access_history.entry(key).or_default().push(seconds_ago);
     }
 
-    Ok(UserSignals { access_history })
+    Ok(UserSignals {
+        access_history,
+        frecency: HashMap::new(),
+    })
 }
 
 /// Load property-wide trending signals.
@@ -47,7 +50,7 @@ pub async fn load_property_signals(
     pool: &PgPool,
     property_id: &str,
 ) -> Result<PropertySignals, sqlx::Error> {
-    let trending = sqlx::query_as::<_, (String, String, i64)>(
+    let rows = sqlx::query_as::<_, (String, String, i64)>(
         r#"
         SELECT
             entity_id,
@@ -65,6 +68,20 @@ pub async fn load_property_signals(
     .bind(property_id)
     .fetch_all(pool)
     .await?;
+
+    // Normalize trending scores to 0-1 range
+    let max_users = rows
+        .first()
+        .map(|(_, _, count)| *count as f64)
+        .unwrap_or(1.0);
+    let trending: HashMap<String, f64> = rows
+        .into_iter()
+        .map(|(entity_id, entity_type, unique_users)| {
+            let key = format!("{}:{}", entity_type, entity_id);
+            let score = (unique_users as f64) / max_users;
+            (key, score)
+        })
+        .collect();
 
     Ok(PropertySignals { trending })
 }
@@ -212,5 +229,8 @@ pub async fn cleanup_old_data(
     .execute(pool)
     .await?;
 
-    Ok((searches_result.rows_affected(), accesses_result.rows_affected()))
+    Ok((
+        searches_result.rows_affected(),
+        accesses_result.rows_affected(),
+    ))
 }

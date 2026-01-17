@@ -3,9 +3,11 @@
 //! Provides searchable settings that can be discovered via the launcher.
 //! Settings are defined statically and matched against user queries.
 
+use std::collections::HashMap;
+
 use serde::Serialize;
 
-use crate::search::{EntityType, SearchResult};
+use crate::search::SearchResult;
 
 /// A searchable setting for the launcher.
 #[derive(Debug, Clone, Serialize)]
@@ -181,15 +183,19 @@ pub fn search_settings(query: &str, limit: usize) -> Vec<SearchResult> {
         .take(limit)
         .map(|setting| SearchResult {
             id: format!("setting:{}", setting.key),
-            entity_type: EntityType::Setting,
+            entity_type: "setting".to_string(),
             title: setting.label.to_string(),
-            subtitle: Some(format!("{} > {}", setting.module_name, setting.section_title)),
-            icon: "settings",
+            subtitle: Some(format!(
+                "{} > {}",
+                setting.module_name, setting.section_title
+            )),
+            icon: "settings".to_string(),
             href: setting.href.to_string(),
             score: 0.8,
             match_reason: Some("contains".to_string()),
             deep_paths: vec![],
             context_hint: None,
+            metadata: HashMap::new(),
         })
         .collect()
 }
